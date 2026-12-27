@@ -4,7 +4,6 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   Image,
   Plus,
-  Feather,
   X,
   Palette,
   Tag as TagIcon,
@@ -23,12 +22,36 @@ import { cn } from '@/lib/utils';
 import { useNotes } from '@/hooks/useNotes';
 import { dragHasFiles, filesFromDrop } from '@/lib/drop-files';
 import { imagesFromClipboard } from '@/lib/clipboard';
+import { db } from '@/offline/db';
 
 function formatFileSize(bytes: number): string {
   if (!bytes || bytes === 0) return '0 B';
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+const colorOptions: { color: NoteColor; label: string; className: string }[] = [
+  { color: 'white', label: 'Default', className: 'bg-note-default' },
+  { color: 'yellow', label: 'Cream', className: 'bg-note-cream' },
+  { color: 'green', label: 'Mint', className: 'bg-note-mint' },
+  { color: 'blue', label: 'Sky', className: 'bg-note-sky' },
+  { color: 'pink', label: 'Rose', className: 'bg-note-rose' },
+  { color: 'purple', label: 'Lavender', className: 'bg-note-lavender' },
+];
+
+const colorClasses: Record<NoteColor, string> = {
+  white: 'bg-note-default',
+  yellow: 'bg-note-cream',
+  green: 'bg-note-mint',
+  blue: 'bg-note-sky',
+  pink: 'bg-note-rose',
+  purple: 'bg-note-lavender',
+};
+
+interface PendingImage {
+  file: File;
+  previewUrl: string;
 }
 
 interface NoteInputProps {
@@ -42,27 +65,67 @@ export function NoteInput({ onAddNote, isSubmitting = false, compact = false, cl
   const queryClient = useQueryClient();
   const { createNoteWithFiles } = useNotes();
   const [isExpanded, setIsExpanded] = useState(false);
-  const [isHovered, setIsHovered] = useState(false);
-  
+
+  const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
+  const [color, setColor] = useState<NoteColor>('white');
   const [tagsText, setTagsText] = useState('');
+  const [showColorPicker, setShowColorPicker] = useState(false);
+  const [showTagsInput, setShowTagsInput] = useState(false);
   const [mounted, setMounted] = useState(false);
+
   const imageInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
-  const [mediaUploading, setMediaUploading] = useState(false);
-  const [uploadingFiles, setUploadingFiles] = useState(false);
+  const tagsInputRef = useRef<HTMLInputElement>(null);
+
+  const [savingMedia, setSavingMedia] = useState(false);
+  const [pendingImages, setPendingImages] = useState<PendingImage[]>([]);
   const [pendingFiles, setPendingFiles] = useState<{ file: File; path?: string }[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const dragDepth = useRef(0);
-
   const submittingRef = useRef(false);
+
+  const revokePendingImages = (items: PendingImage[]) => {
+    items.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+  };
+
+  useEffect(() => {
+    return () => {
+      pendingImages.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const addPendingImages = (files: File[]) => {
+    const imgs = files.filter((f) => f.type.startsWith('image/'));
+    if (imgs.length === 0) return;
+    const next = imgs.map((file) => ({
+      file,
+      previewUrl: URL.createObjectURL(file),
+    }));
+    setPendingImages((prev) => [...prev, ...next]);
+    setIsExpanded(true);
+  };
+
+  const removePendingImage = (index: number) => {
+    setPendingImages((prev) => {
+      const target = prev[index];
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((_, i) => i !== index);
+    });
+  };
 
   const addDroppedFiles = async (data: DataTransfer) => {
     const dropped = await filesFromDrop(data);
     if (dropped.length === 0) return;
-    setPendingFiles((prev) => [...prev, ...dropped]);
-    setIsExpanded(true);
+    const imgs = dropped.filter((d) => d.file.type.startsWith('image/') && !d.path?.includes('/'));
+    const others = dropped.filter((d) => !d.file.type.startsWith('image/') || d.path?.includes('/'));
+    if (imgs.length > 0) addPendingImages(imgs.map((d) => d.file));
+    if (others.length > 0) {
+      setPendingFiles((prev) => [...prev, ...others]);
+      setIsExpanded(true);
+    }
   };
 
   const onFileDragEnter = (e: React.DragEvent) => {
@@ -93,8 +156,15 @@ export function NoteInput({ onAddNote, isSubmitting = false, compact = false, cl
     void addDroppedFiles(e.dataTransfer);
   };
 
+  const handleImageInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (files.length === 0) return;
+    addPendingImages(files);
+  };
+
   const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []); // 必须先取走：清空 value 会把 FileList 清掉
+    const files = Array.from(e.target.files ?? []);
     e.target.value = '';
     if (files.length === 0) return;
     setPendingFiles((prev) => [...prev, ...files.map((file) => ({ file, path: file.name }))]);
@@ -102,7 +172,7 @@ export function NoteInput({ onAddNote, isSubmitting = false, compact = false, cl
   };
 
   const handleFolderInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []); // 同上：先取走再清 value
+    const files = Array.from(e.target.files ?? []);
     e.target.value = '';
     if (files.length === 0) return;
     const newItems = files.map((file) => ({
@@ -117,97 +187,132 @@ export function NoteInput({ onAddNote, isSubmitting = false, compact = false, cl
     setPendingFiles((prev) => prev.filter((_, i) => i !== index));
   };
 
-  const handleSubmit = async () => {
-    if (submittingRef.current || isSubmitting || uploadingFiles) return;
-    if (content.trim() || pendingFiles.length > 0) {
-      submittingRef.current = true;
-      const tags = tagsText
-        .split(',')
-        .map((t) => t.trim())
-        .filter(Boolean);
-
-      if (pendingFiles.length > 0) {
-        setUploadingFiles(true);
-        try {
-          await createNoteWithFiles({
-            content: content.trim() || undefined,
-            tags,
-            files: pendingFiles.map((p) => p.file),
-            paths: pendingFiles.map((p) => p.path),
-          });
-          handleClose();
-        } catch (e) {
-          toast.error(e instanceof ApiError ? e.message : `创建笔记并上传文件失败：${e instanceof Error ? e.message : String(e)}`);
-        } finally {
-          setUploadingFiles(false);
-          submittingRef.current = false;
-        }
-      } else {
-        onAddNote(content.trim(), undefined, undefined, tags);
-        handleClose();
-        queueMicrotask(() => {
-          submittingRef.current = false;
-        });
-      }
-    }
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && e.metaKey) {
-      void handleSubmit();
-    }
-  };
-
   const handleClose = () => {
+    setTitle('');
     setContent('');
+    setColor('white');
     setTagsText('');
+    setShowColorPicker(false);
+    setShowTagsInput(false);
+    revokePendingImages(pendingImages);
+    setPendingImages([]);
     setPendingFiles([]);
     setIsExpanded(false);
   };
 
-  // 与图片按钮同一套流程：先建笔记、传图、关闭。
-  const saveNoteWithImage = async (file: File) => {
-    const tags = tagsText
-      .split(",")
-      .map((t) => t.trim())
-      .filter(Boolean);
-    setMediaUploading(true);
-    let createdNote: { id: string; content: string } | null = null;
-    try {
-      createdNote = await api.createNote({
-        content: content.trim(),
-        tags,
-      });
-      const { id: mediaId } = await api.uploadNoteMedia(createdNote.id, file);
-      const next = insertMediaMarkdown(createdNote.content, mediaId);
-      await api.updateNote(createdNote.id, { content: next });
-      void queryClient.invalidateQueries({ queryKey: ["notes"] });
-      toast.success("Note saved with image");
+  const hasContent = Boolean(
+    title.trim() || content.trim() || pendingImages.length > 0 || pendingFiles.length > 0,
+  );
+
+  const handleSubmit = async () => {
+    if (submittingRef.current || isSubmitting || savingMedia) return;
+    if (!hasContent) {
       handleClose();
-    } catch (err) {
-      // 传图失败就删掉刚建的空笔记，否则重试一次多一条空笔记
-      if (createdNote?.id) api.deleteNote(createdNote.id).catch(() => {});
-      toast.error(
-        err instanceof ApiError ? err.message : `保存或上传失败：${err instanceof Error ? err.message : String(err)}`,
-      );
-    } finally {
-      setMediaUploading(false);
+      return;
+    }
+
+    submittingRef.current = true;
+    const cleanTitle = title.trim() || undefined;
+    const cleanContent = content.trim();
+    const tags = tagsText
+      .split(',')
+      .map((t) => t.trim().replace(/^#/, ''))
+      .filter(Boolean);
+
+    if (pendingImages.length > 0) {
+      setSavingMedia(true);
+      let createdNote: any = null;
+      try {
+        createdNote = await api.createNote({
+          title: cleanTitle ?? null,
+          content: cleanContent,
+          color,
+          tags,
+        });
+        let nextContent = createdNote.content || cleanContent;
+        for (const item of pendingImages) {
+          const { id: mediaId } = await api.uploadNoteMedia(createdNote.id, item.file);
+          nextContent = insertMediaMarkdown(nextContent, mediaId);
+        }
+        const updatedNote = await api.updateNote(createdNote.id, { content: nextContent });
+
+        let uploadedFiles: any[] = [];
+        if (pendingFiles.length > 0) {
+          const res = await api.uploadNoteFiles(
+            createdNote.id,
+            pendingFiles.map((p) => p.file),
+            pendingFiles.map((p) => p.path),
+          );
+          uploadedFiles = res.files ?? [];
+        }
+
+        // Write straight into local IndexedDB so the new photo note shows up immediately
+        await db.notes.put({
+          id: updatedNote.id,
+          title: updatedNote.title ?? null,
+          content: updatedNote.content ?? nextContent,
+          color: updatedNote.color || color,
+          tags: updatedNote.tags ?? tags,
+          pinned: Boolean(updatedNote.pinned),
+          position: updatedNote.position ?? 0,
+          createdAt: updatedNote.createdAt || new Date().toISOString(),
+          updatedAt: updatedNote.updatedAt || new Date().toISOString(),
+          syncStatus: 'synced',
+          isDeleted: false,
+          files: uploadedFiles,
+          share: null,
+        });
+
+        void queryClient.invalidateQueries({ queryKey: ['notes'] });
+        toast.success(pendingImages.length > 1 ? `Saved note with ${pendingImages.length} images` : 'Note saved with image');
+        handleClose();
+      } catch (err) {
+        if (createdNote?.id) api.deleteNote(createdNote.id).catch(() => {});
+        toast.error(
+          err instanceof ApiError ? err.message : `Failed to upload image: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      } finally {
+        setSavingMedia(false);
+        submittingRef.current = false;
+      }
+      return;
+    }
+
+    if (pendingFiles.length > 0) {
+      setSavingMedia(true);
+      try {
+        await createNoteWithFiles({
+          title: cleanTitle,
+          content: cleanContent || undefined,
+          color,
+          tags,
+          files: pendingFiles.map((p) => p.file),
+          paths: pendingFiles.map((p) => p.path),
+        });
+        handleClose();
+      } catch (e) {
+        toast.error(e instanceof ApiError ? e.message : `Failed to upload files: ${e instanceof Error ? e.message : String(e)}`);
+      } finally {
+        setSavingMedia(false);
+        submittingRef.current = false;
+      }
+      return;
+    }
+
+    onAddNote(cleanContent, cleanTitle, color, tags);
+    handleClose();
+    queueMicrotask(() => {
+      submittingRef.current = false;
+    });
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      void handleSubmit();
     }
   };
 
-  // 拖拽文件/目录到笔记区
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    const list = e.dataTransfer?.files;
-    if (!list || list.length === 0) return;
-    setPendingFiles((prev) => [
-      ...prev,
-      ...Array.from(list).map((file) => ({ file, path: (file as any).webkitRelativePath || file.name })),
-    ]);
-    setIsExpanded(true);
-  };
-
-  // Escape key to close when expanded
   useEffect(() => {
     if (!isExpanded) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -217,6 +322,7 @@ export function NoteInput({ onAddNote, isSubmitting = false, compact = false, cl
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isExpanded]);
 
   useEffect(() => {
@@ -234,6 +340,15 @@ export function NoteInput({ onAddNote, isSubmitting = false, compact = false, cl
 
   return (
     <>
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="sr-only"
+        tabIndex={-1}
+        onChange={handleImageInputChange}
+      />
       <input
         ref={fileInputRef}
         type="file"
@@ -253,48 +368,40 @@ export function NoteInput({ onAddNote, isSubmitting = false, compact = false, cl
       />
 
       {!isExpanded ? (
-        <div className={cn("w-full", className)} onDragOver={(e) => e.preventDefault()} onDrop={handleDrop}>
+        <div className={cn('w-full', className)}>
           <div
             onClick={() => setIsExpanded(true)}
-            onMouseEnter={() => setIsHovered(true)}
-            onMouseLeave={() => setIsHovered(false)}
             onDragEnter={onFileDragEnter}
             onDragOver={onFileDragOver}
             onDragLeave={onFileDragLeave}
             onDrop={onFileDrop}
             className={cn(
-              "w-full bg-card rounded-2xl border border-border/50 transition-all duration-300 cursor-text flex items-center justify-between",
-              compact ? "p-4 gap-3" : "p-5 gap-4",
-              isHovered ? "shadow-note-hover border-border -translate-y-0.5" : "shadow-note",
-              dragOver && "border-primary ring-2 ring-primary/40",
+              'w-full bg-card rounded-2xl border border-border/60 transition-all duration-200 cursor-text flex items-center justify-between shadow-note hover:shadow-note-hover hover:border-border',
+              compact ? 'px-4 py-3 gap-3' : 'px-4 py-3.5 gap-3',
+              dragOver && 'border-primary ring-2 ring-primary/40',
             )}
           >
-            <div className="flex items-center gap-3">
-              <div
-                className={cn(
-                  "rounded-xl flex items-center justify-center transition-all duration-300",
-                  compact ? "w-9 h-9" : "w-10 h-10",
-                  isHovered ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground",
-                )}
-              >
-                {isHovered ? (
-                  <Feather className="w-5 h-5 animate-scale-in" />
-                ) : (
-                  <Plus className="w-5 h-5 animate-scale-in" />
-                )}
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-primary/12 text-primary flex items-center justify-center shrink-0">
+                <Plus className="w-4 h-4" />
               </div>
-              <span
-                className={cn(
-                  "transition-colors duration-200",
-                  compact ? "text-[14px]" : "text-[15px]",
-                  isHovered ? "text-foreground" : "text-muted-foreground",
-                )}
-              >
+              <span className="text-[15px] text-muted-foreground truncate">
                 Take a note...
               </span>
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  imageInputRef.current?.click();
+                }}
+                className="p-2 rounded-xl text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
+                title="New note with image"
+              >
+                <Image className="w-4 h-4" />
+              </button>
               <button
                 type="button"
                 onClick={(e) => {
@@ -302,51 +409,36 @@ export function NoteInput({ onAddNote, isSubmitting = false, compact = false, cl
                   fileInputRef.current?.click();
                 }}
                 className="p-2 rounded-xl text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
-                title="上传单文件或多文件"
+                title="Attach file"
               >
                 <Paperclip className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  folderInputRef.current?.click();
-                }}
-                className="p-2 rounded-xl text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
-                title="上传整个文件夹/目录"
-              >
-                <FolderUp className="w-4 h-4" />
               </button>
             </div>
           </div>
         </div>
       ) : (
         <>
-          <div className={cn("w-full -mt-3", compact ? "max-w-none" : "max-w-2xl mx-auto")} />
+          <div className={cn('w-full', compact ? 'max-w-none' : 'max-w-2xl mx-auto')} />
 
           {mounted &&
             createPortal(
               <div
-                className="fixed inset-0 z-[120] flex items-start justify-center overflow-y-auto p-4 sm:items-center sm:p-6 animate-in fade-in duration-200"
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => {
-                  e.stopPropagation();
-                  handleDrop(e);
-                }}
+                className="fixed inset-0 z-[120] flex items-start justify-center overflow-y-auto p-4 sm:items-center sm:p-6 animate-in fade-in duration-150"
                 onClick={() => {
-                  if (content.trim() || pendingFiles.length > 0) {
+                  if (hasContent) {
                     void handleSubmit();
                   } else {
                     handleClose();
                   }
                 }}
               >
-                <div className="absolute inset-0 bg-black/55 backdrop-blur-[2px]" />
+                <div className="absolute inset-0 bg-black/50 backdrop-blur-[2px]" />
 
                 <div
                   className={cn(
-                    "relative my-6 w-full max-w-xl max-h-[min(90vh,44rem)] overflow-y-auto rounded-3xl border bg-card p-6 shadow-2xl ring-1 ring-foreground/10 animate-in zoom-in-95 duration-200",
-                    dragOver ? "border-primary ring-2 ring-primary/40" : "border-border/70",
+                    colorClasses[color],
+                    'relative my-6 w-full max-w-xl max-h-[min(90vh,44rem)] overflow-y-auto rounded-3xl border p-5 sm:p-6 shadow-2xl ring-1 ring-foreground/10 animate-in zoom-in-95 duration-150',
+                    dragOver ? 'border-primary ring-2 ring-primary/40' : 'border-border/70',
                   )}
                   onClick={(e) => e.stopPropagation()}
                   onDragEnter={onFileDragEnter}
@@ -355,15 +447,55 @@ export function NoteInput({ onAddNote, isSubmitting = false, compact = false, cl
                   onDrop={onFileDrop}
                 >
                   <button
+                    type="button"
                     onClick={handleClose}
                     className="absolute top-4 right-4 p-2 rounded-xl hover:bg-foreground/8 transition-colors z-10"
+                    title="Close"
                   >
-                    <X className="w-5 h-5 text-muted-foreground" />
+                    <X className="w-4 h-4 text-muted-foreground" />
                   </button>
 
                   {dragOver && (
-                    <p className="mb-2 text-sm font-medium text-primary">松开即可添加文件</p>
+                    <p className="mb-2 text-sm font-medium text-primary">Drop files or images to attach</p>
                   )}
+
+                  {/* Image previews */}
+                  {pendingImages.length > 0 && (
+                    <div className="flex flex-wrap gap-2 mb-3 pr-8">
+                      {pendingImages.map((img, idx) => (
+                        <div
+                          key={img.previewUrl}
+                          className="relative group w-24 h-24 rounded-xl overflow-hidden border border-border/50 bg-muted/30"
+                        >
+                          <img
+                            src={img.previewUrl}
+                            alt={img.file.name}
+                            className="w-full h-full object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => removePendingImage(idx)}
+                            className="absolute top-1 right-1 p-1 rounded-full bg-black/65 text-white hover:bg-black/80 transition-colors"
+                            title="Remove image"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Optional Title */}
+                  <input
+                    type="text"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    onKeyDown={handleKeyDown}
+                    placeholder="Title"
+                    className="w-full bg-transparent text-lg font-semibold text-foreground placeholder:text-muted-foreground/60 focus:outline-none pr-8 mb-2"
+                  />
+
+                  {/* Body */}
                   <textarea
                     value={content}
                     onChange={(e) => setContent(e.target.value)}
@@ -372,36 +504,37 @@ export function NoteInput({ onAddNote, isSubmitting = false, compact = false, cl
                       const images = imagesFromClipboard(e.clipboardData);
                       if (images.length === 0) return;
                       e.preventDefault();
-                      void saveNoteWithImage(images[0]);
+                      addPendingImages(images);
                     }}
                     placeholder="Take a note..."
-                    rows={6}
+                    rows={5}
                     autoFocus
-                    className="w-full bg-transparent text-foreground/85 placeholder:text-muted-foreground focus:outline-none resize-none text-[15px] leading-relaxed pt-2"
+                    className="w-full bg-transparent text-foreground/85 placeholder:text-muted-foreground/60 focus:outline-none resize-none text-[15px] leading-relaxed"
                   />
 
+                  {/* Pending file attachments */}
                   {pendingFiles.length > 0 && (
                     <div className="mt-3 pt-3 border-t border-border/30">
-                      <div className="text-xs font-semibold text-muted-foreground mb-2 flex items-center justify-between">
+                      <div className="text-xs font-medium text-muted-foreground mb-2 flex items-center justify-between">
                         <span className="flex items-center gap-1.5">
                           <Paperclip className="w-3.5 h-3.5" />
-                          待上传文件 ({pendingFiles.length})
+                          Attachments ({pendingFiles.length})
                         </span>
                         <button
                           type="button"
                           onClick={() => setPendingFiles([])}
                           className="text-[11px] text-muted-foreground hover:text-destructive transition-colors"
                         >
-                          清空
+                          Clear
                         </button>
                       </div>
-                      <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
+                      <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
                         {pendingFiles.map((item, idx) => (
                           <span
                             key={idx}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-foreground/[0.06] border border-border/40 text-xs text-foreground/90 max-w-[240px] truncate"
                           >
-                            {item.path?.includes("/") ? (
+                            {item.path?.includes('/') ? (
                               <Folder className="w-3 h-3 text-amber-500 shrink-0" />
                             ) : (
                               <FileText className="w-3 h-3 text-blue-500 shrink-0" />
@@ -425,67 +558,103 @@ export function NoteInput({ onAddNote, isSubmitting = false, compact = false, cl
                     </div>
                   )}
 
-                  <input
-                    ref={imageInputRef}
-                    type="file"
-                    accept="image/*"
-                    className="sr-only"
-                    tabIndex={-1}
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      e.target.value = "";
-                      if (file) void saveNoteWithImage(file);
-                    }}
-                  />
+                  {/* Tags input (toggled by Tag button) */}
+                  {(showTagsInput || tagsText.length > 0) && (
+                    <input
+                      ref={tagsInputRef}
+                      type="text"
+                      placeholder="Tags (comma-separated)"
+                      value={tagsText}
+                      onChange={(e) => setTagsText(e.target.value)}
+                      onKeyDown={handleKeyDown}
+                      className="w-full mt-3 text-sm bg-transparent border-t border-border/25 pt-2.5 text-foreground placeholder:text-muted-foreground/50 focus:outline-none"
+                    />
+                  )}
 
-                  <div className="flex items-center justify-between mt-6 pt-4 border-t border-border/30">
-                    <div className="flex items-center gap-1">
-                      <button type="button" className="p-2.5 rounded-xl hover:bg-foreground/8 transition-colors">
-                        <Palette className="w-4 h-4 text-muted-foreground" />
-                      </button>
+                  {/* Color swatches (toggled by Palette button) */}
+                  {showColorPicker && (
+                    <div className="mt-3 pt-2.5 border-t border-border/25 flex items-center gap-2">
+                      {colorOptions.map((option) => (
+                        <button
+                          type="button"
+                          key={option.color}
+                          onClick={() => {
+                            setColor(option.color);
+                            setShowColorPicker(false);
+                          }}
+                          className={`
+                            w-7 h-7 rounded-full ${option.className}
+                            border-2 transition-transform hover:scale-110
+                            ${color === option.color ? 'border-primary' : 'border-border/70'}
+                          `}
+                          title={option.label}
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Clean bottom toolbar */}
+                  <div className="flex items-center justify-between mt-4 pt-3 border-t border-border/30">
+                    <div className="flex items-center gap-0.5">
                       <button
                         type="button"
-                        title="Insert image"
-                        disabled={mediaUploading}
+                        title="Add image"
+                        disabled={savingMedia}
                         onClick={() => queueMicrotask(() => imageInputRef.current?.click())}
-                        className="p-2.5 rounded-xl hover:bg-foreground/8 transition-colors disabled:opacity-50"
+                        className="p-2 rounded-xl hover:bg-foreground/8 transition-colors text-muted-foreground hover:text-foreground disabled:opacity-50"
                       >
-                        {mediaUploading ? (
-                          <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
-                        ) : (
-                          <Image className="w-4 h-4 text-muted-foreground" />
-                        )}
+                        <Image className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
-                        title="上传单文件或多文件"
-                        disabled={uploadingFiles}
+                        title="Color"
+                        onClick={() => setShowColorPicker((v) => !v)}
+                        className={`p-2 rounded-xl hover:bg-foreground/8 transition-colors ${
+                          showColorPicker ? 'bg-foreground/8 text-foreground' : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        <Palette className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Add tags"
+                        onClick={() => {
+                          setShowTagsInput((v) => !v);
+                          requestAnimationFrame(() => tagsInputRef.current?.focus());
+                        }}
+                        className={`p-2 rounded-xl hover:bg-foreground/8 transition-colors ${
+                          showTagsInput || tagsText ? 'bg-foreground/8 text-foreground' : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        <TagIcon className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Attach file"
+                        disabled={savingMedia}
                         onClick={() => fileInputRef.current?.click()}
-                        className="p-2.5 rounded-xl hover:bg-foreground/8 transition-colors text-muted-foreground disabled:opacity-50"
+                        className="p-2 rounded-xl hover:bg-foreground/8 transition-colors text-muted-foreground hover:text-foreground disabled:opacity-50"
                       >
                         <Paperclip className="w-4 h-4" />
                       </button>
                       <button
                         type="button"
-                        title="上传整个文件夹/目录"
-                        disabled={uploadingFiles}
+                        title="Attach folder"
+                        disabled={savingMedia}
                         onClick={() => folderInputRef.current?.click()}
-                        className="p-2.5 rounded-xl hover:bg-foreground/8 transition-colors text-muted-foreground disabled:opacity-50"
+                        className="p-2 rounded-xl hover:bg-foreground/8 transition-colors text-muted-foreground hover:text-foreground disabled:opacity-50"
                       >
                         <FolderUp className="w-4 h-4" />
-                      </button>
-                      <button type="button" className="p-2.5 rounded-xl hover:bg-foreground/8 transition-colors">
-                        <TagIcon className="w-4 h-4 text-muted-foreground" />
                       </button>
                     </div>
 
                     <button
                       type="button"
-                      onClick={handleSubmit}
-                      disabled={isSubmitting || uploadingFiles}
-                      className="px-6 py-2 text-sm font-medium rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 transition-all duration-200 shadow-sm disabled:opacity-50 disabled:pointer-events-none flex items-center gap-1.5"
+                      onClick={() => void handleSubmit()}
+                      disabled={isSubmitting || savingMedia}
+                      className="px-5 py-1.5 text-sm font-medium rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 transition-all duration-150 shadow-sm disabled:opacity-50 disabled:pointer-events-none flex items-center gap-1.5"
                     >
-                      {uploadingFiles ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                      {savingMedia ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
                       Done
                     </button>
                   </div>

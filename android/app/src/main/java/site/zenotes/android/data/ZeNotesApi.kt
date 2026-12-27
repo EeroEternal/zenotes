@@ -3,6 +3,7 @@ package site.zenotes.android.data
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -21,8 +22,8 @@ class ZeNotesApi(private val sessionStore: SessionStore) {
 
     val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(35, TimeUnit.SECONDS)
-        .writeTimeout(35, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val original = chain.request()
             val token = sessionStore.authToken
@@ -38,12 +39,14 @@ class ZeNotesApi(private val sessionStore: SessionStore) {
 
     private fun baseUrl(): String = sessionStore.apiBaseUrl
 
+    /**
+     * Clean media URL without query-string token so Coil caches remain valid across token refresh.
+     * Authorization header is attached automatically by [httpClient].
+     */
     fun mediaUrl(noteId: String, mediaId: String): String {
-        val token = sessionStore.authToken ?: ""
         val encodedNote = URLEncoder.encode(noteId, "UTF-8")
         val encodedMedia = URLEncoder.encode(mediaId, "UTF-8")
-        val encodedToken = URLEncoder.encode(token, "UTF-8")
-        return "${baseUrl()}/notes/$encodedNote/media/$encodedMedia?token=$encodedToken"
+        return "${baseUrl()}/notes/$encodedNote/media/$encodedMedia"
     }
 
     suspend fun login(username: String, password: String): CurrentUser = withContext(Dispatchers.IO) {
@@ -122,14 +125,14 @@ class ZeNotesApi(private val sessionStore: SessionStore) {
     }
 
     /**
-     * 逐页拉取笔记；每拉到一页就回调一次，靠前的页先展示。
-     * 后续页失败时保留已拿到的部分，只有第一页失败才抛异常。
+     * Fetch notes page-by-page; emit partial results after each page so the UI renders quickly
+     * and survives partial network errors.
      */
     suspend fun fetchAllNotes(onPage: ((List<Note>) -> Unit)? = null): List<Note> =
         withContext(Dispatchers.IO) {
             val allNotes = mutableListOf<Note>()
             var page = 1
-            val pageSize = 100
+            val pageSize = 50
             while (true) {
                 val req = Request.Builder()
                     .url("${baseUrl()}/notes?page=$page&pageSize=$pageSize")
@@ -150,14 +153,14 @@ class ZeNotesApi(private val sessionStore: SessionStore) {
                         parsed to totalP
                     }
                 } catch (e: Exception) {
-                    // 401 仍要冒泡，让 UI 走重新登录；其余后续页错误保留已拿到的笔记
                     if (allNotes.isEmpty() || (e is ApiException && e.statusCode == 401)) throw e
                     break
                 }
                 val (pageNotes, totalPages) = result
                 allNotes.addAll(pageNotes)
+                sessionStore.saveCachedNotes(allNotes)
                 onPage?.invoke(allNotes.toList())
-                if (page >= totalPages || pageNotes.isEmpty() || page >= 20) {
+                if (page >= totalPages || pageNotes.isEmpty() || page >= 50) {
                     break
                 }
                 page++
@@ -238,6 +241,43 @@ class ZeNotesApi(private val sessionStore: SessionStore) {
 
         httpClient.newCall(req).execute().use { res ->
             if (!res.isSuccessful) {
+                val bodyStr = res.body?.string().orEmpty()
+                throw parseError(res.code, bodyStr)
+            }
+        }
+    }
+
+    suspend fun uploadNoteMedia(
+        noteId: String,
+        bytes: ByteArray,
+        contentType: String
+    ): String = withContext(Dispatchers.IO) {
+        val encodedId = URLEncoder.encode(noteId, "UTF-8")
+        val mediaType = contentType.toMediaTypeOrNull() ?: "application/octet-stream".toMediaType()
+        val req = Request.Builder()
+            .url("${baseUrl()}/notes/$encodedId/media")
+            .post(bytes.toRequestBody(mediaType))
+            .build()
+
+        executeJson(req) { json ->
+            val mediaId = json.optString("id", "").trim()
+            if (mediaId.isEmpty()) {
+                throw ApiException("Upload succeeded without returning media id")
+            }
+            mediaId
+        }
+    }
+
+    suspend fun deleteNoteMedia(noteId: String, mediaId: String) = withContext(Dispatchers.IO) {
+        val encodedNote = URLEncoder.encode(noteId, "UTF-8")
+        val encodedMedia = URLEncoder.encode(mediaId, "UTF-8")
+        val req = Request.Builder()
+            .url("${baseUrl()}/notes/$encodedNote/media/$encodedMedia")
+            .delete()
+            .build()
+
+        httpClient.newCall(req).execute().use { res ->
+            if (!res.isSuccessful && res.code != 404) {
                 val bodyStr = res.body?.string().orEmpty()
                 throw parseError(res.code, bodyStr)
             }

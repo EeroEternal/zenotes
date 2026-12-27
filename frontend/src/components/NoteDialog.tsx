@@ -23,6 +23,8 @@ import {
   FileText,
   Folder,
   Archive,
+  MoreHorizontal,
+  Type,
 } from 'lucide-react';
 import { noteContentToTipTapHtml, tipTapHtmlToNoteContent } from '@/lib/note-editor-serialization';
 import { copyText, imagesFromClipboard } from '@/lib/clipboard';
@@ -34,8 +36,17 @@ import * as api from '@/lib/api';
 import { ApiError } from '@/lib/api-error';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { ShareDialog } from './ShareDialog';
 import { useNotes } from '@/hooks/useNotes';
+import { db } from '@/offline/db';
+import { processSyncQueue } from '@/offline/syncEngine';
 import JSZip from 'jszip';
 
 function formatFileSize(bytes: number): string {
@@ -73,7 +84,7 @@ const colorClasses: Record<NoteColor, string> = {
 };
 
 const editorShellClass = `
-  min-h-[12rem] w-full min-w-0 max-w-3xl mx-auto rounded-2xl border border-border/50 bg-foreground/[0.05] px-3 py-2
+  min-h-[12rem] w-full min-w-0
   prose prose-sm dark:prose-invert max-w-none text-[15px] leading-relaxed text-foreground/90
   [overflow-wrap:anywhere] [&_pre]:max-w-full [&_pre]:overflow-x-auto
   [&_ul]:my-1 [&_ol]:my-1 [&_blockquote]:border-border
@@ -92,12 +103,18 @@ export function NoteDialog({
   onDelete,
   onTogglePin,
 }: NoteDialogProps) {
+  const [titleText, setTitleText] = useState('');
   const [showColorPicker, setShowColorPicker] = useState(false);
+  const [showFormatBar, setShowFormatBar] = useState(false);
+  const [showTagsRow, setShowTagsRow] = useState(false);
   const [tagsText, setTagsText] = useState('');
   const [copiedContent, setCopiedContent] = useState(false);
+
   const imageInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+  const tagsInputRef = useRef<HTMLInputElement>(null);
+
   const [mediaUploading, setMediaUploading] = useState(false);
   const [filesUploading, setFilesUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -106,54 +123,63 @@ export function NoteDialog({
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const editorWrapRef = useRef<HTMLDivElement>(null);
-  // editorProps is captured once at editor creation, so pastes route through a ref to the current note/onUpdate.
   const pasteImagesRef = useRef<(files: File[]) => void>(() => {});
 
   const { uploadFiles, deleteFile } = useNotes();
 
+  const ensureNoteSynced = async (noteId: string) => {
+    const local = await db.notes.get(noteId);
+    if (local && local.syncStatus !== 'synced') {
+      await processSyncQueue();
+    }
+  };
+
   const handleCopyContent = async () => {
     if (!editor && !note) return;
-    const contentToCopy = editor ? tipTapHtmlToNoteContent(editor.getHTML()) : note?.content || '';
-    if (!contentToCopy.trim()) {
-      toast.info('笔记内容为空');
+    const body = editor ? tipTapHtmlToNoteContent(editor.getHTML()) : note?.content || '';
+    const contentToCopy = [titleText.trim(), body.trim()].filter(Boolean).join('\n\n');
+    if (!contentToCopy) {
+      toast.info('Note is empty');
       return;
     }
     try {
       await copyText(contentToCopy);
       setCopiedContent(true);
-      toast.success('已复制全部内容');
+      toast.success('Copied to clipboard');
       setTimeout(() => setCopiedContent(false), 2000);
     } catch {
-      toast.error('复制失败');
+      toast.error('Copy failed');
     }
   };
 
   const handleFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []); // 必须先取走：清空 value 会把 FileList 清掉
+    const files = Array.from(e.target.files ?? []);
     e.target.value = '';
     if (files.length === 0 || !note) return;
     setFilesUploading(true);
     try {
+      await ensureNoteSynced(note.id);
       await uploadFiles(note.id, files);
-      toast.success(`已上传 ${files.length} 个文件`);
+      toast.success(`Uploaded ${files.length} file(s)`);
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : `文件上传失败：${err instanceof Error ? err.message : String(err)}`);
+      toast.error(err instanceof ApiError ? err.message : `Upload failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setFilesUploading(false);
     }
   };
 
   const handleFolderInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []); // 同上：先取走再清 value
+    const files = Array.from(e.target.files ?? []);
     e.target.value = '';
     if (files.length === 0 || !note) return;
     const paths = files.map((f) => (f as any).webkitRelativePath || f.name);
     setFilesUploading(true);
     try {
+      await ensureNoteSynced(note.id);
       await uploadFiles(note.id, files, paths);
-      toast.success(`已上传目录中的 ${files.length} 个文件`);
+      toast.success(`Uploaded ${files.length} file(s) from folder`);
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : `目录上传失败：${err instanceof Error ? err.message : String(err)}`);
+      toast.error(err instanceof ApiError ? err.message : `Folder upload failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setFilesUploading(false);
     }
@@ -163,18 +189,29 @@ export function NoteDialog({
     if (!note || filesUploading) return;
     const dropped = await filesFromDrop(data);
     if (dropped.length === 0) return;
-    setFilesUploading(true);
-    try {
-      await uploadFiles(
-        note.id,
-        dropped.map((item) => item.file),
-        dropped.map((item) => item.path),
-      );
-      toast.success(`已上传 ${dropped.length} 个文件`);
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : `文件上传失败：${err instanceof Error ? err.message : String(err)}`);
-    } finally {
-      setFilesUploading(false);
+
+    const plainImages = dropped.filter((d) => d.file.type.startsWith('image/') && !d.path?.includes('/'));
+    const otherFiles = dropped.filter((d) => !d.file.type.startsWith('image/') || d.path?.includes('/'));
+
+    for (const img of plainImages) {
+      await uploadAndInsertImage(img.file);
+    }
+
+    if (otherFiles.length > 0) {
+      setFilesUploading(true);
+      try {
+        await ensureNoteSynced(note.id);
+        await uploadFiles(
+          note.id,
+          otherFiles.map((item) => item.file),
+          otherFiles.map((item) => item.path),
+        );
+        toast.success(`Uploaded ${otherFiles.length} file(s)`);
+      } catch (err) {
+        toast.error(err instanceof ApiError ? err.message : `Upload failed: ${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        setFilesUploading(false);
+      }
     }
   };
 
@@ -214,7 +251,7 @@ export function NoteDialog({
       for (const f of note.files) {
         const downloadUrl = api.getNoteFileDownloadUrl(note.id, f.id);
         const res = await api.fetchNoteFileRaw(downloadUrl);
-        if (!res.ok) throw new Error(`下载失败: ${f.filename}`);
+        if (!res.ok) throw new Error(`Failed to download: ${f.filename}`);
         const blob = await res.blob();
         const zipPath = f.path ? f.path : f.filename;
         zip.file(zipPath, blob);
@@ -228,15 +265,15 @@ export function NoteDialog({
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      toast.success('ZIP 打包下载完成');
+      toast.success('ZIP downloaded');
     } catch {
-      toast.error('打包下载失败，请稍后重试');
+      toast.error('Failed to download ZIP');
     } finally {
       setDownloadingZip(false);
     }
   };
 
-  const extensions = useMemo(() => createNoteEditorExtensions('Take a note...'), []);
+  const extensions = useMemo(() => createNoteEditorExtensions('Note'), []);
 
   const editor = useEditor({
     extensions,
@@ -244,9 +281,8 @@ export function NoteDialog({
     shouldRerenderOnTransaction: true,
     editorProps: {
       attributes: {
-        class: 'tiptap focus:outline-none min-h-[10rem]',
+        class: 'tiptap focus:outline-none min-h-[12rem]',
       },
-      // Screenshots/copied images land as clipboard image files, which TipTap drops without this.
       handlePaste: (_view, event) => {
         const images = imagesFromClipboard(event.clipboardData);
         if (images.length === 0) return false;
@@ -261,6 +297,7 @@ export function NoteDialog({
     if (!note || !editor) return;
     setMediaUploading(true);
     try {
+      await ensureNoteSynced(note.id);
       const { id } = await api.uploadNoteMedia(note.id, file);
       editor
         .chain()
@@ -292,11 +329,19 @@ export function NoteDialog({
 
   useEffect(() => {
     if (!open || !note) return;
-    setTagsText((note.tags || []).join(', '));
+    setTitleText(note.title ?? '');
+    const initialTags = (note.tags || []).join(', ');
+    setTagsText(initialTags);
+    setShowTagsRow(Boolean(initialTags));
+    setShowColorPicker(false);
+    setShowFormatBar(false);
   }, [open, note?.id]);
 
   useEffect(() => {
     if (!editor || !open || !note) return;
+    const currentMd = tipTapHtmlToNoteContent(editor.getHTML());
+    const targetMd = (note.content ?? '').trim();
+    if (currentMd === targetMd && editor.getText().length > 0) return;
     const html = noteContentToTipTapHtml(note.content ?? '', note.id);
     editor.commands.setContent(html, { emitUpdate: false });
   }, [editor, open, note?.id, note?.content]);
@@ -304,17 +349,20 @@ export function NoteDialog({
   const persistChanges = () => {
     if (!note) return;
 
+    const nextTitle = titleText.trim() || null;
     const tags = tagsText
       .split(',')
-      .map((t) => t.trim())
+      .map((t) => t.trim().replace(/^#/, ''))
       .filter(Boolean);
     const nextContent = editor ? tipTapHtmlToNoteContent(editor.getHTML()) : note.content ?? '';
 
+    const titleChanged = (nextTitle ?? '') !== (note.title ?? '');
     const contentChanged = nextContent !== (note.content ?? '');
     const tagsChanged = !arraysEqual(tags, note.tags ?? []);
-    if (!contentChanged && !tagsChanged) return;
+    if (!titleChanged && !contentChanged && !tagsChanged) return;
 
     onUpdate(note.id, {
+      title: nextTitle ?? undefined,
       content: nextContent,
       tags,
     });
@@ -332,17 +380,17 @@ export function NoteDialog({
 
   const handleDelete = () => {
     if (!note) return;
-    if (!window.confirm('删除这条笔记？此操作无法撤销。')) return;
+    if (!window.confirm('Delete this note? This action cannot be undone.')) return;
     onDelete(note.id);
     onOpenChange(false);
   };
 
   const handleAnalyze = async () => {
     if (!note || analyzing) return;
-    // Persist local edits first so server analyzes the latest body.
     persistChanges();
     setAnalyzing(true);
     try {
+      await ensureNoteSynced(note.id);
       const result = await api.analyzeNote(note.id, { append: true, lang: 'zh' });
       if (result.note) {
         onUpdate(note.id, {
@@ -356,28 +404,26 @@ export function NoteDialog({
       }
       const warn =
         result.ocrErrors?.length > 0
-          ? `（${result.ocrErrors.length} 张图 OCR 有警告）`
+          ? ` (${result.ocrErrors.length} image OCR warning(s))`
           : '';
-      toast.success(`已生成 AI 总结${warn}`);
+      toast.success(`AI summary generated${warn}`);
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : '分析失败，请稍后重试');
+      toast.error(err instanceof ApiError ? err.message : 'Analysis failed, try again later');
     } finally {
       setAnalyzing(false);
     }
   };
-
-  const showTagsRow = Boolean(tagsText) || Boolean(editor && !editor.isEmpty);
 
   if (!note) return null;
 
   return (
     <Dialog open={open} onOpenChange={handleDialogOpenChange} modal={false}>
       <DialogContent
-        overlayClassName="bg-black/55 backdrop-blur-[2px]"
+        overlayClassName="bg-black/50 backdrop-blur-[2px]"
         className={cn(
           colorClasses[note.color],
-          "max-w-4xl rounded-3xl border p-6 shadow-2xl ring-1 ring-foreground/10 gap-0 max-h-[92vh] overflow-y-auto outline-none sm:rounded-3xl",
-          dragOver ? "border-primary ring-2 ring-primary/40" : "border-border/70",
+          'max-w-2xl rounded-3xl border p-5 sm:p-6 shadow-2xl ring-1 ring-foreground/10 gap-0 max-h-[90vh] overflow-y-auto outline-none sm:rounded-3xl',
+          dragOver ? 'border-primary ring-2 ring-primary/40' : 'border-border/70',
         )}
         onDragEnter={onFileDragEnter}
         onDragOver={onFileDragOver}
@@ -392,39 +438,42 @@ export function NoteDialog({
       >
         <DialogTitle className="sr-only">Edit note</DialogTitle>
 
-        <div className="absolute top-4 right-4 flex items-center gap-1 z-10">
+        {/* Minimal Top-Right Actions (Pin + Close) */}
+        <div className="absolute top-4 right-4 flex items-center gap-0.5 z-10">
           <button
             type="button"
             onClick={() => onTogglePin(note.id)}
             className={`p-2 rounded-xl hover:bg-foreground/8 transition-colors ${
               note.pinned ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
             }`}
-            title={note.pinned ? '取消置顶 (Unpin)' : '置顶 (Pin)'}
+            title={note.pinned ? 'Unpin' : 'Pin'}
           >
-            <Pin className={`w-5 h-5 ${note.pinned ? 'fill-current' : ''}`} />
-          </button>
-          <button
-            type="button"
-            onClick={handleCopyContent}
-            className="p-2 rounded-xl hover:bg-foreground/8 transition-colors text-muted-foreground hover:text-foreground"
-            title="复制全部内容"
-          >
-            {copiedContent ? <Check className="w-5 h-5 text-green-500" /> : <Copy className="w-5 h-5" />}
+            <Pin className={`w-4.5 h-4.5 ${note.pinned ? 'fill-current' : ''}`} />
           </button>
           <button
             type="button"
             onClick={() => handleDialogOpenChange(false)}
             className="p-2 rounded-xl hover:bg-foreground/8 transition-colors text-muted-foreground hover:text-foreground"
-            title="关闭"
+            title="Close"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4.5 h-4.5" />
           </button>
         </div>
 
-        <div ref={editorWrapRef} data-note-dialog-editor className={`${editorShellClass} mt-6 relative`}>
+        {/* Seamless Title Input */}
+        <input
+          type="text"
+          value={titleText}
+          onChange={(e) => setTitleText(e.target.value)}
+          placeholder="Title"
+          className="w-full bg-transparent text-xl font-semibold text-foreground placeholder:text-muted-foreground/50 focus:outline-none pr-20 mb-3"
+        />
+
+        {/* Seamless Editor Canvas */}
+        <div ref={editorWrapRef} data-note-dialog-editor className={`${editorShellClass} relative`}>
           {dragOver && (
             <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary bg-primary/10 text-sm font-medium text-primary">
-              松开即可上传文件
+              Drop images or files to attach
             </div>
           )}
           <EditorContent editor={editor} />
@@ -434,15 +483,17 @@ export function NoteDialog({
           ref={imageInputRef}
           type="file"
           accept="image/*"
+          multiple
           className="sr-only"
           tabIndex={-1}
-          onChange={(e) => {
-            const file = e.target.files?.[0];
+          onChange={async (e) => {
+            const files = Array.from(e.target.files ?? []);
             e.target.value = '';
-            if (file) void uploadAndInsertImage(file);
+            for (const file of files) {
+              await uploadAndInsertImage(file);
+            }
           }}
         />
-
         <input
           ref={fileInputRef}
           type="file"
@@ -461,13 +512,13 @@ export function NoteDialog({
           {...({ webkitdirectory: '', directory: '' } as any)}
         />
 
-        {/* Attachments Section */}
+        {/* Attachments Section (only visible if note has attachments or uploading) */}
         {((note.files && note.files.length > 0) || filesUploading) && (
           <div className="mt-4 pt-3 border-t border-border/20">
             <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
+              <span className="text-xs font-medium text-muted-foreground flex items-center gap-1.5">
                 <Paperclip className="w-3.5 h-3.5" />
-                附件 ({note.files?.length || 0})
+                Attachments ({note.files?.length || 0})
               </span>
               {note.files && note.files.length > 1 && (
                 <button
@@ -481,7 +532,7 @@ export function NoteDialog({
                   ) : (
                     <Archive className="w-3 h-3" />
                   )}
-                  打包下载 ZIP
+                  Download ZIP
                 </button>
               )}
             </div>
@@ -489,27 +540,27 @@ export function NoteDialog({
             {filesUploading && (
               <div className="flex items-center gap-2 p-2.5 rounded-xl bg-foreground/[0.03] border border-border/40 text-xs text-muted-foreground mb-2 animate-pulse">
                 <Loader2 className="w-4 h-4 animate-spin text-primary" />
-                <span>正在上传文件...</span>
+                <span>Uploading files...</span>
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto pr-1">
               {note.files?.map((f) => {
                 const isFolderItem = Boolean(f.path && f.path.includes('/'));
                 return (
                   <div
                     key={f.id}
-                    className="flex items-center justify-between p-2 rounded-xl bg-foreground/[0.04] border border-border/40 hover:bg-foreground/[0.07] transition-colors group text-xs"
+                    className="flex items-center justify-between p-2 rounded-xl bg-foreground/[0.04] border border-border/40 hover:bg-foreground/[0.07] transition-colors text-xs"
                   >
                     <button
                       type="button"
                       onClick={() => {
                         api.downloadNoteFile(note.id, f.id, f.filename).catch((e: unknown) =>
-                          toast.error(e instanceof ApiError ? e.message : '下载失败，请稍后重试'),
+                          toast.error(e instanceof ApiError ? e.message : 'Download failed'),
                         );
                       }}
                       className="flex items-center gap-2 min-w-0 flex-1 mr-2 text-left cursor-pointer"
-                      title="下载文件"
+                      title="Download file"
                     >
                       {isFolderItem ? (
                         <Folder className="w-4 h-4 text-amber-500 shrink-0" />
@@ -525,28 +576,28 @@ export function NoteDialog({
                         </p>
                       </div>
                     </button>
-                    <div className="flex items-center gap-1 shrink-0">
+                    <div className="flex items-center gap-0.5 shrink-0">
                       <button
                         type="button"
                         onClick={() => {
                           api.downloadNoteFile(note.id, f.id, f.filename).catch((e: unknown) =>
-                            toast.error(e instanceof ApiError ? e.message : '下载失败，请稍后重试'),
+                            toast.error(e instanceof ApiError ? e.message : 'Download failed'),
                           );
                         }}
                         className="p-1.5 rounded-lg hover:bg-foreground/10 text-muted-foreground hover:text-foreground transition-colors"
-                        title="下载文件"
+                        title="Download"
                       >
                         <Download className="w-3.5 h-3.5" />
                       </button>
                       <button
                         type="button"
                         onClick={async () => {
-                          if (window.confirm(`确定删除附件 "${f.filename}" 吗？`)) {
+                          if (window.confirm(`Delete attachment "${f.filename}"?`)) {
                             await deleteFile(note.id, f.id);
                           }
                         }}
                         className="p-1.5 rounded-lg hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors"
-                        title="删除附件"
+                        title="Delete attachment"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -558,18 +609,21 @@ export function NoteDialog({
           </div>
         )}
 
-        {showTagsRow ? (
+        {/* Tags Input (shown when note has tags or user clicks Tag button) */}
+        {(showTagsRow || tagsText.length > 0) && (
           <input
+            ref={tagsInputRef}
             type="text"
             placeholder="Add tags (comma-separated)"
             value={tagsText}
             onChange={(e) => setTagsText(e.target.value)}
-            className="w-full mt-3 text-sm bg-transparent text-foreground placeholder:text-muted-foreground/50 focus:outline-none"
+            className="w-full mt-3 pt-2.5 border-t border-border/20 text-sm bg-transparent text-foreground placeholder:text-muted-foreground/50 focus:outline-none"
           />
-        ) : null}
+        )}
 
+        {/* Collapsible Color Swatches */}
         {showColorPicker && (
-          <div className="absolute bottom-20 left-14 animate-in fade-in zoom-in-95 duration-200 bg-popover border border-border shadow-lg rounded-xl p-2 flex items-center gap-1">
+          <div className="mt-3 pt-2.5 border-t border-border/20 flex items-center gap-2">
             {colorOptions.map((option) => (
               <button
                 type="button"
@@ -581,7 +635,7 @@ export function NoteDialog({
                 className={`
                   w-7 h-7 rounded-full ${option.className}
                   border-2 transition-transform hover:scale-110
-                  ${note.color === option.color ? 'border-primary' : 'border-transparent'}
+                  ${note.color === option.color ? 'border-primary' : 'border-border/70'}
                 `}
                 title={option.label}
               />
@@ -589,155 +643,184 @@ export function NoteDialog({
           </div>
         )}
 
-        <div className="mt-6 pt-4 border-t border-border/30">
-          <div className="flex items-center gap-1 flex-wrap">
-          <button
-            type="button"
-            onClick={() => onTogglePin(note.id)}
-            className={`
-              p-2.5 rounded-xl hover:bg-foreground/8 transition-all duration-200
-              ${note.pinned ? 'text-primary' : 'text-muted-foreground'}
-            `}
-            title={note.pinned ? 'Unpin' : 'Pin'}
-          >
-            <Pin className={`w-4 h-4 ${note.pinned ? 'fill-current' : ''}`} />
-          </button>
+        {/* Collapsible Formatting Bar */}
+        {showFormatBar && (
+          <div className="mt-3 pt-2.5 border-t border-border/20 flex items-center gap-1">
+            <button
+              type="button"
+              title="Bold"
+              className={`p-2 rounded-lg hover:bg-foreground/8 transition-colors ${
+                editor?.isActive('bold') ? 'text-foreground bg-foreground/10' : 'text-muted-foreground'
+              }`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => editor?.chain().focus().toggleBold().run()}
+            >
+              <Bold className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              title="Italic"
+              className={`p-2 rounded-lg hover:bg-foreground/8 transition-colors ${
+                editor?.isActive('italic') ? 'text-foreground bg-foreground/10' : 'text-muted-foreground'
+              }`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => editor?.chain().focus().toggleItalic().run()}
+            >
+              <Italic className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              title="Bullet list"
+              className={`p-2 rounded-lg hover:bg-foreground/8 transition-colors ${
+                editor?.isActive('bulletList') ? 'text-foreground bg-foreground/10' : 'text-muted-foreground'
+              }`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => editor?.chain().focus().toggleBulletList().run()}
+            >
+              <List className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              title="Numbered list"
+              className={`p-2 rounded-lg hover:bg-foreground/8 transition-colors ${
+                editor?.isActive('orderedList') ? 'text-foreground bg-foreground/10' : 'text-muted-foreground'
+              }`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => editor?.chain().focus().toggleOrderedList().run()}
+            >
+              <ListOrdered className="w-4 h-4" />
+            </button>
+          </div>
+        )}
 
-          <button
-            type="button"
-            onClick={() => setShowColorPicker(!showColorPicker)}
-            className={`
-              p-2.5 rounded-xl hover:bg-foreground/8 transition-all duration-200
-              ${showColorPicker ? 'bg-foreground/8 text-foreground' : 'text-muted-foreground'}
-            `}
-            title="Change color"
-          >
-            <Palette className="w-4 h-4" />
-          </button>
-
-          <div className="h-5 w-[1px] bg-border/60 mx-0.5" />
-
-          <button
-            type="button"
-            title="加粗"
-            className={`p-2.5 rounded-xl hover:bg-foreground/8 transition-colors ${
-              editor?.isActive('bold') ? 'text-foreground bg-foreground/10 font-bold' : 'text-muted-foreground'
-            }`}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => editor?.chain().focus().toggleBold().run()}
-          >
-            <Bold className="h-4 w-4" />
-          </button>
-
-          <button
-            type="button"
-            title="斜体"
-            className={`p-2.5 rounded-xl hover:bg-foreground/8 transition-colors ${
-              editor?.isActive('italic') ? 'text-foreground bg-foreground/10 italic' : 'text-muted-foreground'
-            }`}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => editor?.chain().focus().toggleItalic().run()}
-          >
-            <Italic className="h-4 w-4" />
-          </button>
-
-          <button
-            type="button"
-            title="无序列表"
-            className={`p-2.5 rounded-xl hover:bg-foreground/8 transition-colors ${
-              editor?.isActive('bulletList') ? 'text-foreground bg-foreground/10' : 'text-muted-foreground'
-            }`}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => editor?.chain().focus().toggleBulletList().run()}
-          >
-            <List className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            title="有序列表"
-            className={`p-2.5 rounded-xl hover:bg-foreground/8 transition-colors ${
-              editor?.isActive('orderedList') ? 'text-foreground bg-foreground/10' : 'text-muted-foreground'
-            }`}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => editor?.chain().focus().toggleOrderedList().run()}
-          >
-            <ListOrdered className="w-4 h-4" />
-          </button>
-
-          <div className="h-5 w-[1px] bg-border/60 mx-0.5" />
-
+        {/* Clean, Focused Bottom Bar */}
+        <div className="mt-4 pt-3 border-t border-border/30 flex items-center gap-0.5">
           <button
             type="button"
             disabled={mediaUploading}
             onClick={() => queueMicrotask(() => imageInputRef.current?.click())}
-            className="p-2.5 rounded-xl hover:bg-foreground/8 transition-colors text-muted-foreground disabled:opacity-50"
-            title="Insert image"
+            className="p-2 rounded-xl hover:bg-foreground/8 transition-colors text-muted-foreground hover:text-foreground disabled:opacity-50"
+            title="Add image"
           >
             {mediaUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Image className="w-4 h-4" />}
           </button>
 
           <button
             type="button"
-            disabled={filesUploading}
-            onClick={() => fileInputRef.current?.click()}
-            className="p-2.5 rounded-xl hover:bg-foreground/8 transition-colors text-muted-foreground disabled:opacity-50"
-            title="上传单文件或多文件"
-          >
-            {filesUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Paperclip className="w-4 h-4" />}
-          </button>
-
-          <button
-            type="button"
-            disabled={filesUploading}
-            onClick={() => folderInputRef.current?.click()}
-            className="p-2.5 rounded-xl hover:bg-foreground/8 transition-colors text-muted-foreground disabled:opacity-50"
-            title="上传整个文件夹/目录"
-          >
-            <FolderUp className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShareDialogOpen(true)}
-            className={`p-2.5 rounded-xl hover:bg-foreground/8 transition-colors ${
-              note.share?.isPublic ? 'text-primary' : 'text-muted-foreground'
+            onClick={() => {
+              setShowColorPicker((v) => !v);
+              setShowFormatBar(false);
+            }}
+            className={`p-2 rounded-xl hover:bg-foreground/8 transition-colors ${
+              showColorPicker ? 'bg-foreground/8 text-foreground' : 'text-muted-foreground hover:text-foreground'
             }`}
-            title="公开分享与下载链接"
+            title="Note color"
           >
-            <Share2 className="w-4 h-4" />
+            <Palette className="w-4 h-4" />
           </button>
 
           <button
             type="button"
-            disabled={analyzing}
-            onClick={() => void handleAnalyze()}
-            className="p-2.5 rounded-xl hover:bg-foreground/8 transition-colors text-muted-foreground disabled:opacity-50"
-            title="OCR + AI 总结（OpenRouter）"
+            onClick={() => {
+              setShowTagsRow((v) => !v);
+              requestAnimationFrame(() => tagsInputRef.current?.focus());
+            }}
+            className={`p-2 rounded-xl hover:bg-foreground/8 transition-colors ${
+              showTagsRow || tagsText ? 'bg-foreground/8 text-foreground' : 'text-muted-foreground hover:text-foreground'
+            }`}
+            title="Tags"
           >
-            {analyzing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-          </button>
-          <button type="button" className="p-2.5 rounded-xl hover:bg-foreground/8 transition-colors text-muted-foreground">
             <TagIcon className="w-4 h-4" />
           </button>
 
           <button
             type="button"
-            onClick={handleDelete}
-            className="p-2.5 rounded-xl text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors"
-            title="Delete note"
+            onClick={() => {
+              setShowFormatBar((v) => !v);
+              setShowColorPicker(false);
+            }}
+            className={`p-2 rounded-xl hover:bg-foreground/8 transition-colors ${
+              showFormatBar ? 'bg-foreground/8 text-foreground' : 'text-muted-foreground hover:text-foreground'
+            }`}
+            title="Text formatting"
           >
-            <Trash2 className="w-4 h-4" />
+            <Type className="w-4 h-4" />
           </button>
+
+          {/* Secondary actions neatly tucked into overflow menu */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className="p-2 rounded-xl hover:bg-foreground/8 transition-colors text-muted-foreground hover:text-foreground"
+                title="More actions"
+              >
+                {filesUploading || analyzing ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <MoreHorizontal className="w-4 h-4" />
+                )}
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-48">
+              <DropdownMenuItem
+                className="cursor-pointer"
+                onSelect={() => fileInputRef.current?.click()}
+              >
+                <Paperclip className="mr-2 h-4 w-4" />
+                <span>Attach files</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="cursor-pointer"
+                onSelect={() => folderInputRef.current?.click()}
+              >
+                <FolderUp className="mr-2 h-4 w-4" />
+                <span>Attach folder</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="cursor-pointer"
+                onSelect={() => setShareDialogOpen(true)}
+              >
+                <Share2 className="mr-2 h-4 w-4" />
+                <span>{note.share?.isPublic ? 'Manage share link' : 'Share publicly'}</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="cursor-pointer"
+                disabled={analyzing}
+                onSelect={() => void handleAnalyze()}
+              >
+                <Sparkles className="mr-2 h-4 w-4" />
+                <span>{analyzing ? 'Summarizing…' : 'AI Summary / OCR'}</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="cursor-pointer"
+                onSelect={() => void handleCopyContent()}
+              >
+                {copiedContent ? (
+                  <Check className="mr-2 h-4 w-4 text-green-500" />
+                ) : (
+                  <Copy className="mr-2 h-4 w-4" />
+                )}
+                <span>Copy text</span>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="cursor-pointer text-destructive focus:text-destructive"
+                onSelect={handleDelete}
+              >
+                <Trash2 className="mr-2 h-4 w-4" />
+                <span>Delete note</span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
 
           <button
             type="button"
             onClick={handleSave}
-            className="ml-auto px-6 py-2 text-sm font-medium rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 transition-all duration-200 shadow-sm"
+            className="ml-auto px-5 py-1.5 text-sm font-medium rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 transition-all duration-150 shadow-sm"
           >
             Done
           </button>
-          </div>
         </div>
 
         <ShareDialog

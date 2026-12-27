@@ -1,7 +1,7 @@
 import { useNotes } from "@/hooks/useNotes";
 import { NotesGrid } from "./NotesGrid";
 import { NoteInput } from "./NoteInput";
-import { Note } from "@/types/note";
+import { Note, NoteColor } from "@/types/note";
 import { useNavigate } from "react-router-dom";
 import {
   Pagination,
@@ -10,7 +10,6 @@ import {
   PaginationLink,
   PaginationNext,
   PaginationPrevious,
-  PaginationEllipsis,
 } from "@/components/ui/pagination";
 
 export function NoteList() {
@@ -19,6 +18,7 @@ export function NoteList() {
     pinnedNotes,
     unpinnedNotes,
     addNote,
+    updateNote,
     togglePin,
     deleteNote,
     moveNote,
@@ -35,34 +35,44 @@ export function NoteList() {
     navigate(`/note/${note.id}`);
   };
 
+  const handleColorChange = (id: string, color: NoteColor) => {
+    updateNote(id, { color });
+  };
+
   return (
-    <div className="container mx-auto px-4 py-6 space-y-6">
-      <div className="max-w-2xl mx-auto">
+    <div className="container mx-auto px-3 sm:px-4 py-5 space-y-5">
+      <div className="max-w-xl mx-auto">
         <NoteInput onAddNote={addNote} isSubmitting={isAddingNote} />
       </div>
 
       {allTags.length > 0 && (
-        <div className="max-w-7xl mx-auto px-4">
-          <div className="flex flex-wrap gap-2">
+        <div className="max-w-7xl mx-auto px-2 sm:px-4">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
             <button
+              type="button"
               onClick={() => setSelectedTag(null)}
               className={
-                `px-4 py-2 rounded-xl text-sm font-medium transition-all shadow-sm ` +
-                (selectedTag === null ? "bg-primary text-primary-foreground" : "bg-card hover:bg-secondary text-foreground")
+                `px-3 py-1.5 rounded-full text-xs font-medium transition-colors shrink-0 ` +
+                (selectedTag === null
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-secondary/80 hover:bg-secondary text-foreground/80")
               }
             >
               All
             </button>
             {allTags.map((t) => (
               <button
+                type="button"
                 key={t}
                 onClick={() => setSelectedTag((cur) => (cur === t ? null : t))}
                 className={
-                  `px-4 py-2 rounded-xl text-sm font-medium transition-all shadow-sm ` +
-                  (selectedTag === t ? "bg-primary text-primary-foreground" : "bg-card hover:bg-secondary text-foreground")
+                  `px-3 py-1.5 rounded-full text-xs font-medium transition-colors shrink-0 ` +
+                  (selectedTag === t
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-secondary/80 hover:bg-secondary text-foreground/80")
                 }
               >
-                {t}
+                #{t}
               </button>
             ))}
           </div>
@@ -74,13 +84,14 @@ export function NoteList() {
         unpinnedNotes={unpinnedNotes}
         onNoteClick={handleNoteClick}
         onTogglePin={togglePin}
+        onColorChange={handleColorChange}
         onDelete={deleteNote}
         onMove={moveNote}
-        onTagClick={(tag) => setSelectedTag(tag)}
+        onTagClick={(tag) => setSelectedTag((cur) => (cur === tag ? null : tag))}
       />
 
       {pagination.totalPages > 1 && (
-        <div className="flex justify-center mt-8 mb-4">
+        <div className="flex flex-col items-center gap-2 mt-6 mb-6">
           <Pagination>
             <PaginationContent>
               <PaginationItem>
@@ -135,12 +146,9 @@ export function NoteList() {
               </PaginationItem>
             </PaginationContent>
           </Pagination>
-        </div>
-      )}
-
-      {pagination.total > 0 && (
-        <div className="text-center text-sm text-muted-foreground mb-8">
-          {pagination.total} notes total, Page {page} / {pagination.totalPages}
+          <span className="text-xs text-muted-foreground">
+            Page {page} of {pagination.totalPages} ({pagination.total} notes)
+          </span>
         </div>
       )}
     </div>

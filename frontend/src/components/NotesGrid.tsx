@@ -1,4 +1,4 @@
-import { Note } from '@/types/note';
+import { Note, NoteColor } from '@/types/note';
 import { SortableNoteCard } from './SortableNoteCard';
 import {
   DndContext,
@@ -46,16 +46,18 @@ interface NotesGridProps {
   unpinnedNotes: Note[];
   onNoteClick: (note: Note) => void;
   onTogglePin: (id: string) => void;
+  onColorChange?: (id: string, color: NoteColor) => void;
   onDelete: (id: string) => void;
   onMove: (activeId: string, overId: string, destPinned: boolean) => void;
   onTagClick?: (tag: string) => void;
 }
 
-export function NotesGrid({ 
-  pinnedNotes, 
-  unpinnedNotes, 
-  onNoteClick, 
+export function NotesGrid({
+  pinnedNotes,
+  unpinnedNotes,
+  onNoteClick,
   onTogglePin,
+  onColorChange,
   onDelete,
   onMove,
   onTagClick,
@@ -70,12 +72,12 @@ export function NotesGrid({
     }),
     useSensor(KeyboardSensor, {
       coordinateGetter: sortableKeyboardCoordinates,
-    })
+    }),
   );
 
   const handleDragStart = (event: DragStartEvent) => {
     const { active } = event;
-    const note = [...pinnedNotes, ...unpinnedNotes].find(n => n.id === active.id);
+    const note = [...pinnedNotes, ...unpinnedNotes].find((n) => n.id === active.id);
     setActiveNote(note || null);
   };
 
@@ -91,13 +93,17 @@ export function NotesGrid({
 
     const overNote = [...pinnedNotes, ...unpinnedNotes].find((n) => n.id === overId);
     const destPinned =
-      overId === PINNED_CONTAINER_ID ? true : overId === UNPINNED_CONTAINER_ID ? false : Boolean(overNote?.pinned);
+      overId === PINNED_CONTAINER_ID
+        ? true
+        : overId === UNPINNED_CONTAINER_ID
+          ? false
+          : Boolean(overNote?.pinned);
 
     onMove(activeId, overId, destPinned);
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 pb-8 masonry-container">
+    <div className="max-w-7xl mx-auto px-2 sm:px-4 pb-8 masonry-container">
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
@@ -105,10 +111,10 @@ export function NotesGrid({
         onDragEnd={handleDragEnd}
       >
         {/* Pinned Notes */}
-        <DroppableArea id={PINNED_CONTAINER_ID} className="min-h-[24px]">
+        <DroppableArea id={PINNED_CONTAINER_ID} className="min-h-[16px]">
           {(pinnedNotes.length > 0 || (activeNote && unpinnedNotes.length > 0)) && (
-            <div className="mb-8">
-              <h2 className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-4 px-1">
+            <div className="mb-7">
+              <h2 className="font-sans text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-3 px-1">
                 Pinned
               </h2>
               {pinnedNotes.length > 0 ? (
@@ -120,6 +126,7 @@ export function NotesGrid({
                         note={note}
                         onClick={() => onNoteClick(note)}
                         onTogglePin={() => onTogglePin(note.id)}
+                        onColorChange={onColorChange ? (c) => onColorChange(note.id, c) : undefined}
                         onDelete={() => onDelete(note.id)}
                         onTagClick={onTagClick}
                       />
@@ -127,7 +134,7 @@ export function NotesGrid({
                   </MasonryGrid>
                 </SortableContext>
               ) : (
-                <div className="rounded-lg border border-dashed border-border py-6 text-center text-sm text-muted-foreground">
+                <div className="rounded-xl border border-dashed border-border py-5 text-center text-sm text-muted-foreground">
                   Drop here to pin
                 </div>
               )}
@@ -136,12 +143,12 @@ export function NotesGrid({
         </DroppableArea>
 
         {/* Other Notes */}
-        <DroppableArea id={UNPINNED_CONTAINER_ID} className="min-h-[24px]">
+        <DroppableArea id={UNPINNED_CONTAINER_ID} className="min-h-[16px]">
           {(unpinnedNotes.length > 0 || (activeNote && pinnedNotes.length > 0)) && (
             <div>
               {pinnedNotes.length > 0 && (
-                <h2 className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-4 px-1">
-                  Other notes
+                <h2 className="font-sans text-[11px] font-semibold text-muted-foreground uppercase tracking-wider mb-3 px-1">
+                  Others
                 </h2>
               )}
               {unpinnedNotes.length > 0 ? (
@@ -153,6 +160,7 @@ export function NotesGrid({
                         note={note}
                         onClick={() => onNoteClick(note)}
                         onTogglePin={() => onTogglePin(note.id)}
+                        onColorChange={onColorChange ? (c) => onColorChange(note.id, c) : undefined}
                         onDelete={() => onDelete(note.id)}
                         onTagClick={onTagClick}
                       />
@@ -160,7 +168,7 @@ export function NotesGrid({
                   </MasonryGrid>
                 </SortableContext>
               ) : (
-                <div className="rounded-lg border border-dashed border-border py-6 text-center text-sm text-muted-foreground">
+                <div className="rounded-xl border border-dashed border-border py-5 text-center text-sm text-muted-foreground">
                   Drop here to unpin
                 </div>
               )}
@@ -178,13 +186,18 @@ export function NotesGrid({
       {/* Empty State */}
       {pinnedNotes.length === 0 && unpinnedNotes.length === 0 && (
         <div className="flex flex-col items-center justify-center py-20 text-muted-foreground">
-          <div className="w-20 h-20 mb-4 rounded-full bg-muted flex items-center justify-center">
-            <svg className="w-10 h-10" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+          <div className="w-16 h-16 mb-3 rounded-2xl bg-muted flex items-center justify-center">
+            <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={1.5}
+                d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
+              />
             </svg>
           </div>
-          <p className="text-lg font-medium mb-1">No notes yet</p>
-          <p className="text-sm">Add your first note above</p>
+          <p className="text-base font-medium mb-1">No notes yet</p>
+          <p className="text-sm">Take a note above to get started</p>
         </div>
       )}
     </div>

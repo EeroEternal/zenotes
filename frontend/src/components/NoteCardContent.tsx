@@ -31,8 +31,19 @@ export function NoteCardContent({ note, text, onTagClick }: NoteCardContentProps
     return () => ro.disconnect();
   }, [text, note.id]);
 
+  const title = note.title?.trim();
+
   return (
     <>
+      {title && (
+        <h3
+          className="font-sans text-[15px] font-semibold text-foreground leading-snug mb-1.5 pr-6 line-clamp-2"
+          style={{ fontFamily: "'Inter', sans-serif" }}
+        >
+          {title}
+        </h3>
+      )}
+
       <div
         ref={bodyRef}
         className={`
@@ -43,9 +54,9 @@ export function NoteCardContent({ note, text, onTagClick }: NoteCardContentProps
       >
         {text.trim() ? (
           parseNoteContentToNodes(text, note.id, 'card')
-        ) : (
-          <p className="text-xs text-muted-foreground/50">无正文</p>
-        )}
+        ) : !title ? (
+          <p className="text-xs text-muted-foreground/50">Empty note</p>
+        ) : null}
       </div>
 
       {/* Attachments and Share status badges */}
@@ -54,20 +65,20 @@ export function NoteCardContent({ note, text, onTagClick }: NoteCardContentProps
           {note.files && note.files.length > 0 && (
             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-foreground/80 bg-foreground/[0.06] border border-border/40 px-2 py-0.5 rounded-lg">
               <Paperclip className="w-3 h-3 text-muted-foreground" />
-              {note.files.length} 个附件
+              {note.files.length}
             </span>
           )}
           {note.share?.isPublic && (
             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-primary bg-primary/10 border border-primary/20 px-2 py-0.5 rounded-lg">
               <Globe className="w-3 h-3" />
-              已公开
+              Shared
             </span>
           )}
         </div>
       )}
 
       {note.tags?.length > 0 && (
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div className="mt-3 flex flex-wrap gap-1.5">
           {note.tags.slice(0, 4).map((t) => (
             <Badge
               key={t}
@@ -76,9 +87,9 @@ export function NoteCardContent({ note, text, onTagClick }: NoteCardContentProps
                 e.stopPropagation();
                 onTagClick?.(t);
               }}
-              className="cursor-pointer"
+              className="cursor-pointer text-[11px] font-normal px-2 py-0.5"
             >
-              {t}
+              #{t}
             </Badge>
           ))}
         </div>

@@ -1,6 +1,7 @@
 package site.zenotes.android.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -9,11 +10,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import site.zenotes.android.data.ApiException
+import site.zenotes.android.data.ImageUtils
 import site.zenotes.android.data.SessionStore
 import site.zenotes.android.data.ZeNotesApi
 import site.zenotes.android.model.CurrentUser
 import site.zenotes.android.model.Note
 import site.zenotes.android.model.NoteColor
+import site.zenotes.android.model.NoteMediaMarkdown
+import java.util.UUID
 
 data class UiState(
     val isBootstrapping: Boolean = true,
@@ -23,6 +27,7 @@ data class UiState(
     val isLoadingNotes: Boolean = false,
     val isSubmittingAuth: Boolean = false,
     val isSavingNote: Boolean = false,
+    val isUploadingImage: Boolean = false,
     val searchQuery: String = "",
     val selectedTag: String? = null,
     val selectedColor: NoteColor? = null,
@@ -31,6 +36,14 @@ data class UiState(
     val activeEditorNote: EditorDraft? = null,
     val message: String? = null
 ) {
+    val hasPinnedNotes: Boolean
+        get() = notes.any { it.pinned }
+
+    val usedColors: List<NoteColor>
+        get() = NoteColor.entries.filter { color ->
+            color != NoteColor.WHITE && notes.any { it.color == color }
+        }
+
     val allTags: List<String>
         get() = notes
             .flatMap { it.tags }
@@ -71,6 +84,7 @@ data class UiState(
 }
 
 data class EditorDraft(
+    val sessionKey: String = UUID.randomUUID().toString(),
     val id: String? = null, // null means creating a new note
     val title: String = "",
     val content: String = "",
@@ -83,6 +97,8 @@ data class EditorDraft(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     val sessionStore = SessionStore(application)
     val api = ZeNotesApi(sessionStore)
+
+    private var pendingSharedImages: List<Uri> = emptyList()
 
     private val _uiState = MutableStateFlow(
         UiState(
@@ -150,6 +166,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 refreshNotes(silent = false)
+                consumePendingSharedImages()
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -186,6 +203,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 refreshNotes(silent = false)
+                consumePendingSharedImages()
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -200,6 +218,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun logout() {
         viewModelScope.launch {
             api.logout()
+            pendingSharedImages = emptyList()
             _uiState.update {
                 it.copy(
                     user = null,
@@ -221,7 +240,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(isLoadingNotes = true) }
             }
             try {
-                // 第一页先显示，剩余页在后台继续追加；后页失败不再打断已同步内容
                 val notes = api.fetchAllNotes { partial ->
                     _uiState.update {
                         it.copy(
@@ -251,15 +269,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isLoadingNotes = false,
-                            message = if (silent) null else (e.message ?: "Failed to sync notes")
+                            message = if (silent) null else e.message.ifBlank { "Failed to sync notes" }
                         )
                     }
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 _uiState.update {
                     it.copy(
                         isLoadingNotes = false,
-                        message = if (silent) null else "Network error: showing cached notes"
+                        message = if (silent) null else "Offline: showing cached notes"
                     )
                 }
             }
@@ -311,6 +329,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 activeEditorNote = EditorDraft(
+                    sessionKey = UUID.randomUUID().toString(),
                     id = null,
                     title = "",
                     content = initialText,
@@ -322,10 +341,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun openNewNoteWithImages(uris: List<Uri>, initialText: String = "") {
+        if (uris.isEmpty()) return
+        if (_uiState.value.user == null) {
+            pendingSharedImages = uris
+            openNewNote(initialText)
+            return
+        }
+        val defaultTags = _uiState.value.selectedTag?.let { listOf(it) } ?: emptyList()
+        val defaultColor = _uiState.value.selectedColor ?: NoteColor.WHITE
+        val draft = EditorDraft(
+            sessionKey = UUID.randomUUID().toString(),
+            id = null,
+            title = "",
+            content = initialText,
+            color = defaultColor,
+            tags = defaultTags,
+            pinned = false
+        )
+        _uiState.update { it.copy(activeEditorNote = draft) }
+        attachImagesToDraft(draft, uris)
+    }
+
+    private fun consumePendingSharedImages() {
+        val uris = pendingSharedImages
+        if (uris.isEmpty()) return
+        pendingSharedImages = emptyList()
+        val draft = _uiState.value.activeEditorNote ?: EditorDraft()
+        _uiState.update { it.copy(activeEditorNote = draft) }
+        attachImagesToDraft(draft, uris)
+    }
+
     fun openNoteForEdit(note: Note) {
         _uiState.update {
             it.copy(
                 activeEditorNote = EditorDraft(
+                    sessionKey = UUID.randomUUID().toString(),
                     id = note.id,
                     title = note.title.orEmpty(),
                     content = note.content,
@@ -340,6 +391,181 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeEditor() {
         _uiState.update { it.copy(activeEditorNote = null) }
+    }
+
+    /**
+     * Uploads one or more images into the currently open note draft.
+     * If the note hasn't been created on the server yet, creates it first seamlessly
+     * while preserving [EditorDraft.sessionKey] so the editor never resets.
+     */
+    fun attachImagesToDraft(currentDraft: EditorDraft, uris: List<Uri>) {
+        if (uris.isEmpty() || _uiState.value.isUploadingImage) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isUploadingImage = true, message = null) }
+            var workingDraft = currentDraft
+            var createdNoteIdForCleanup: String? = null
+            val uploadedIds = mutableListOf<String>()
+
+            try {
+                // 1. Ensure note exists on server to get a real noteId
+                val noteId = workingDraft.id ?: run {
+                    val created = api.createNote(
+                        title = workingDraft.title.trim().ifEmpty { null },
+                        content = workingDraft.content,
+                        color = workingDraft.color,
+                        tags = workingDraft.tags,
+                        pinned = workingDraft.pinned
+                    )
+                    createdNoteIdForCleanup = created.id
+                    val updatedList = listOf(created) + _uiState.value.notes
+                    sessionStore.saveCachedNotes(updatedList)
+                    workingDraft = workingDraft.copy(
+                        id = created.id,
+                        updatedAt = created.updatedAt
+                    )
+                    _uiState.update { state ->
+                        val active = state.activeEditorNote
+                        state.copy(
+                            notes = updatedList,
+                            activeEditorNote = if (active?.sessionKey == workingDraft.sessionKey) {
+                                workingDraft
+                            } else {
+                                active
+                            }
+                        )
+                    }
+                    created.id
+                }
+
+                // 2. Compress & upload each selected image
+                val appContext = getApplication<Application>()
+                var updatedContent = workingDraft.content
+                for (uri in uris) {
+                    val prepared = ImageUtils.prepareImageForUpload(appContext, uri)
+                    val mediaId = api.uploadNoteMedia(noteId, prepared.bytes, prepared.contentType)
+                    uploadedIds.add(mediaId)
+                    updatedContent = NoteMediaMarkdown.appendMediaMarkdown(updatedContent, mediaId)
+                }
+
+                // 3. Persist updated content to the note
+                val saved = api.updateNote(
+                    id = noteId,
+                    title = workingDraft.title.trim().ifEmpty { null },
+                    includeTitle = true,
+                    content = updatedContent,
+                    color = workingDraft.color,
+                    tags = workingDraft.tags,
+                    pinned = workingDraft.pinned
+                )
+
+                val syncedList = upsertNote(_uiState.value.notes, saved)
+                sessionStore.saveCachedNotes(syncedList)
+                val syncedDraft = workingDraft.copy(
+                    id = saved.id,
+                    title = saved.title.orEmpty(),
+                    content = saved.content,
+                    color = saved.color,
+                    tags = saved.tags,
+                    pinned = saved.pinned,
+                    updatedAt = saved.updatedAt
+                )
+                _uiState.update { state ->
+                    val active = state.activeEditorNote
+                    state.copy(
+                        notes = syncedList,
+                        isUploadingImage = false,
+                        activeEditorNote = if (active?.sessionKey == workingDraft.sessionKey) {
+                            syncedDraft
+                        } else {
+                            active
+                        },
+                        message = if (uploadedIds.size > 1) {
+                            "Added ${uploadedIds.size} photos"
+                        } else {
+                            "Photo added"
+                        }
+                    )
+                }
+            } catch (e: Exception) {
+                // If we auto-created an empty note and zero images uploaded, clean it up
+                if (createdNoteIdForCleanup != null &&
+                    uploadedIds.isEmpty() &&
+                    currentDraft.title.isBlank() &&
+                    currentDraft.content.isBlank()
+                ) {
+                    runCatching { api.deleteNote(createdNoteIdForCleanup!!) }
+                    val cleaned = _uiState.value.notes.filterNot { it.id == createdNoteIdForCleanup }
+                    sessionStore.saveCachedNotes(cleaned)
+                    _uiState.update { state ->
+                        val active = state.activeEditorNote
+                        state.copy(
+                            notes = cleaned,
+                            activeEditorNote = if (active?.sessionKey == workingDraft.sessionKey) {
+                                currentDraft
+                            } else {
+                                active
+                            }
+                        )
+                    }
+                }
+                _uiState.update {
+                    it.copy(
+                        isUploadingImage = false,
+                        message = e.message ?: "Failed to add photo"
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Removes an embedded photo from the active note and deletes its media object on the server.
+     */
+    fun removeMediaFromDraft(currentDraft: EditorDraft, mediaId: String) {
+        val nextContent = NoteMediaMarkdown.removeMediaMarkdown(currentDraft.content, mediaId)
+        val updatedDraft = currentDraft.copy(content = nextContent)
+        _uiState.update { state ->
+            val active = state.activeEditorNote
+            state.copy(
+                activeEditorNote = if (active?.sessionKey == currentDraft.sessionKey) {
+                    updatedDraft
+                } else {
+                    active
+                }
+            )
+        }
+        val noteId = currentDraft.id ?: return
+        viewModelScope.launch {
+            try {
+                val saved = api.updateNote(
+                    id = noteId,
+                    title = updatedDraft.title.trim().ifEmpty { null },
+                    includeTitle = true,
+                    content = nextContent,
+                    color = updatedDraft.color,
+                    tags = updatedDraft.tags,
+                    pinned = updatedDraft.pinned
+                )
+                runCatching { api.deleteNoteMedia(noteId, mediaId) }
+                val syncedList = upsertNote(_uiState.value.notes, saved)
+                sessionStore.saveCachedNotes(syncedList)
+                _uiState.update { state ->
+                    val active = state.activeEditorNote
+                    state.copy(
+                        notes = syncedList,
+                        activeEditorNote = if (active?.sessionKey == currentDraft.sessionKey) {
+                            updatedDraft.copy(updatedAt = saved.updatedAt)
+                        } else {
+                            active
+                        }
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(message = e.message ?: "Failed to remove photo")
+                }
+            }
+        }
     }
 
     fun saveEditorDraft(draft: EditorDraft) {
@@ -367,7 +593,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             notes = updatedList,
                             isSavingNote = false,
                             activeEditorNote = null,
-                            message = "Note created"
+                            message = "Note saved"
                         )
                     }
                 } else {
@@ -380,9 +606,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         tags = draft.tags,
                         pinned = draft.pinned
                     )
-                    val updatedList = _uiState.value.notes.map {
-                        if (it.id == updated.id) updated else it
-                    }
+                    val updatedList = upsertNote(_uiState.value.notes, updated)
                     sessionStore.saveCachedNotes(updatedList)
                     _uiState.update {
                         it.copy(
@@ -414,13 +638,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 val updated = api.updateNote(id = note.id, pinned = targetPinned)
-                val finalList = _uiState.value.notes.map {
-                    if (it.id == updated.id) updated else it
-                }
+                val finalList = upsertNote(_uiState.value.notes, updated)
                 sessionStore.saveCachedNotes(finalList)
                 _uiState.update { it.copy(notes = finalList) }
             } catch (e: Exception) {
-                // Revert on failure
                 val reverted = _uiState.value.notes.map {
                     if (it.id == note.id) note else it
                 }
@@ -441,7 +662,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 notes = filtered,
-                activeEditorNote = null,
+                activeEditorNote = if (it.activeEditorNote?.id == noteId) null else it.activeEditorNote,
                 message = "Note deleted"
             )
         }
@@ -462,5 +683,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun showMessage(msg: String?) {
         _uiState.update { it.copy(message = msg) }
+    }
+
+    private fun upsertNote(list: List<Note>, note: Note): List<Note> {
+        return if (list.any { it.id == note.id }) {
+            list.map { if (it.id == note.id) note else it }
+        } else {
+            listOf(note) + list
+        }
     }
 }

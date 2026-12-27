@@ -69,6 +69,45 @@ data class CurrentUser(
     val token: String? = null
 )
 
+object NoteMediaMarkdown {
+    const val PREFIX = "zenotes:media:"
+    val MEDIA_ID_REGEX = Regex("""(?:mynotes|zenotes):media:([0-9a-fA-F-]{8,64})""", RegexOption.IGNORE_CASE)
+    val MEDIA_IMAGE_TAG_REGEX = Regex("""!\[[^\]]*\]\((?:mynotes|zenotes):media:([0-9a-fA-F-]{8,64})\)""", RegexOption.IGNORE_CASE)
+
+    fun extractMediaIds(content: String): List<String> =
+        MEDIA_ID_REGEX.findAll(content).map { it.groupValues[1] }.distinct().toList()
+
+    fun stripMediaMarkdown(content: String): String =
+        content
+            .replace(MEDIA_IMAGE_TAG_REGEX, "")
+            .replace(Regex("""\n{3,}"""), "\n\n")
+            .trim()
+
+    fun appendMediaMarkdown(content: String, mediaId: String, alt: String = "image"): String {
+        val tag = "![$alt]($PREFIX$mediaId)"
+        val trimmed = content.trimEnd()
+        return if (trimmed.isEmpty()) tag else "$trimmed\n\n$tag"
+    }
+
+    fun removeMediaMarkdown(content: String, mediaId: String): String {
+        val escaped = Regex.escape(mediaId)
+        val specific = Regex("""!\[[^\]]*\]\((?:mynotes|zenotes):media:$escaped\)""", RegexOption.IGNORE_CASE)
+        return content
+            .replace(specific, "")
+            .replace(Regex("""\n{3,}"""), "\n\n")
+            .trim()
+    }
+
+    fun composeContentWithMedia(text: String, mediaIds: List<String>): String {
+        val cleanText = text.trimEnd()
+        val imageTags = mediaIds.distinct().map { "![image]($PREFIX$it)" }
+        return buildList {
+            if (cleanText.isNotBlank()) add(cleanText)
+            addAll(imageTags)
+        }.joinToString("\n\n")
+    }
+}
+
 data class Note(
     val id: String,
     val title: String?,
@@ -80,15 +119,12 @@ data class Note(
     val createdAt: String,
     val updatedAt: String
 ) {
-    fun embeddedMediaIds(): List<String> {
-        val regex = Regex("""zenotes:media:([0-9a-fA-F-]{8,64})""")
-        return regex.findAll(content).map { it.groupValues[1] }.distinct().toList()
-    }
+    fun embeddedMediaIds(): List<String> = NoteMediaMarkdown.extractMediaIds(content)
 
     fun previewText(maxChars: Int = 260): String {
         var s = content
             .replace(Regex("""<!--\s*zenotes:ai-summary\s*-->""", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("""!\[[^\]]*\]\(zenotes:media:[^)]+\)"""), "")
+            .replace(NoteMediaMarkdown.MEDIA_IMAGE_TAG_REGEX, "")
             .trim()
 
         val aiMatch = Regex("""^##\s*AI\s*总结\s*$""", RegexOption.MULTILINE).find(s)

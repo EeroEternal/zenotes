@@ -82,8 +82,15 @@ export function Header({
     if (searchDebounceRef.current) window.clearTimeout(searchDebounceRef.current);
     searchDebounceRef.current = window.setTimeout(() => {
       onSearchChange?.(value);
-    }, 200);
+    }, 180);
   };
+
+  const clearSearch = () => {
+    setSearchDraft("");
+    if (searchDebounceRef.current) window.clearTimeout(searchDebounceRef.current);
+    onSearchChange?.("");
+  };
+
   const [loginUser, setLoginUser] = useState("");
   const [loginPass, setLoginPass] = useState("");
   const [regEmail, setRegEmail] = useState("");
@@ -110,8 +117,6 @@ export function Header({
     placeholderData: (prev) => prev,
   });
 
-  // 登录/注册成功立即关弹窗；本地清理与数据重拉放到后台，不阻塞 UI
-  // （曾经 await 全量重拉全部笔记，导致一直显示 “Signing in…”）
   const finishSignIn = useCallback(
     (msg: string, reset: () => void) => {
       setLoginOpen(false);
@@ -149,7 +154,6 @@ export function Header({
 
   const logoutMut = useMutation({
     mutationFn: api.logout,
-    // onSettled：即便登出请求/本地清理出错，也必须让界面进入登出状态
     onSettled: async () => {
       queryClient.setQueryData(["auth", "me"], null);
       await clearAllLocalData().catch(() => {});
@@ -160,66 +164,85 @@ export function Header({
   });
 
   const me = meQuery.data;
+  const isSignedIn = Boolean(me) || (!api.isSignedOut() && Boolean(api.getAuthToken()));
   const displayName = me?.username ?? "Not signed in";
-  const displayEmail = me?.email ?? "Account details appear after sign-in";
+  const displayEmail = me?.email ?? "Sign in to sync your notes";
   const initial = me?.username?.trim().charAt(0).toUpperCase() ?? "?";
 
-  return (
-    <header className="sticky top-0 z-40 glass-effect border-b border-border/30">
-      <div className="container mx-auto px-6 h-20 relative flex items-center justify-between gap-3 sm:gap-4">
-        <div className="absolute left-1/2 top-1/2 hidden w-[min(36rem,calc(100vw-22rem))] -translate-x-1/2 -translate-y-1/2 md:block pointer-events-none">
-          <div
-            className={`
-              relative w-full min-w-[16rem] pointer-events-auto flex items-center rounded-2xl border transition-all duration-300
-              ${isSearchFocused ? "bg-card shadow-note-hover border-border" : "bg-secondary/80 border-transparent hover:bg-secondary"}
-            `}
-          >
-            <Search
-              className={`absolute left-4 w-4 h-4 transition-colors duration-200 ${isSearchFocused ? "text-primary" : "text-muted-foreground"}`}
-            />
-            <input
-              type="text"
-              value={searchDraft}
-              onChange={(e) => commitSearch(e.target.value)}
-              onFocus={() => setIsSearchFocused(true)}
-              onBlur={() => setIsSearchFocused(false)}
-              placeholder="Search notes..."
-              autoComplete="off"
-              spellCheck={false}
-              className="w-full py-2.5 pl-11 pr-10 bg-transparent text-sm text-foreground caret-primary placeholder:text-muted-foreground focus:outline-none"
-              style={{ color: "hsl(var(--foreground))", WebkitTextFillColor: "hsl(var(--foreground))" }}
-            />
-            {searchDraft.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchDraft("");
-                  if (searchDebounceRef.current) window.clearTimeout(searchDebounceRef.current);
-                  onSearchChange?.("");
-                }}
-                className="absolute right-3 p-1 rounded-lg hover:bg-foreground/8 transition-colors"
-                title="Clear"
-              >
-                <X className="w-4 h-4 text-muted-foreground" />
-              </button>
-            )}
-          </div>
-        </div>
+  const handleAuthSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (authTab === "login") {
+      if (!loginMut.isPending && loginUser.trim() && loginPass) loginMut.mutate();
+    } else {
+      if (!registerMut.isPending && loginUser.trim() && loginPass && regEmail.includes("@")) {
+        registerMut.mutate();
+      }
+    }
+  };
 
-        <div className="flex items-center gap-4 cursor-pointer">
-          <div className="relative">
-            <div className="absolute inset-0 bg-primary/20 rounded-2xl blur-xl" />
-            <div className="relative w-12 h-12 rounded-2xl bg-gradient-to-br from-primary to-accent flex items-center justify-center shadow-lg">
-              <NotebookPen className="w-6 h-6 text-primary-foreground" />
+  return (
+    <header className="sticky top-0 z-40 glass-effect border-b border-border/40">
+      <div className="container mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3">
+        {/* Brand */}
+        <button
+          type="button"
+          onClick={() => navigate("/")}
+          className="flex items-center gap-2.5 shrink-0 text-left focus:outline-none group"
+        >
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-primary to-accent flex items-center justify-center shadow-sm group-hover:shadow transition-shadow">
+            <NotebookPen className="w-4.5 h-4.5 text-primary-foreground" />
+          </div>
+          <span className="text-lg sm:text-xl font-display text-foreground tracking-tight hidden sm:inline">
+            Zenotes
+          </span>
+        </button>
+
+        {/* Responsive Search Pill (works on both mobile and desktop) */}
+        {isSignedIn && (
+          <div className="flex-1 max-w-xl mx-auto">
+            <div
+              className={`
+                relative w-full flex items-center rounded-full border transition-all duration-200
+                ${
+                  isSearchFocused
+                    ? "bg-card shadow-sm border-border"
+                    : "bg-secondary/75 border-transparent hover:bg-secondary"
+                }
+              `}
+            >
+              <Search
+                className={`absolute left-3.5 w-4 h-4 transition-colors duration-200 ${
+                  isSearchFocused ? "text-primary" : "text-muted-foreground"
+                }`}
+              />
+              <input
+                type="text"
+                value={searchDraft}
+                onChange={(e) => commitSearch(e.target.value)}
+                onFocus={() => setIsSearchFocused(true)}
+                onBlur={() => setIsSearchFocused(false)}
+                placeholder="Search notes..."
+                autoComplete="off"
+                spellCheck={false}
+                className="w-full py-2 pl-10 pr-9 bg-transparent text-sm text-foreground caret-primary placeholder:text-muted-foreground focus:outline-none"
+                style={{ color: "hsl(var(--foreground))", WebkitTextFillColor: "hsl(var(--foreground))" }}
+              />
+              {searchDraft.length > 0 && (
+                <button
+                  type="button"
+                  onClick={clearSearch}
+                  className="absolute right-2.5 p-1 rounded-full hover:bg-foreground/8 transition-colors"
+                  title="Clear search"
+                >
+                  <X className="w-3.5 h-3.5 text-muted-foreground" />
+                </button>
+              )}
             </div>
           </div>
-          <div>
-            <h1 className="text-2xl font-display text-foreground tracking-tight">Zenotes</h1>
-            <p className="text-xs text-muted-foreground">Quiet space for ideas</p>
-          </div>
-        </div>
+        )}
 
-        <div className="flex items-center gap-3 sm:gap-4">
+        {/* Right Controls */}
+        <div className="flex items-center gap-2 shrink-0">
           {installPrompt && !isStandalone && (
             <Button
               variant="outline"
@@ -229,17 +252,21 @@ export function Header({
                 const { outcome } = await installPrompt.userChoice;
                 if (outcome === "accepted") setInstallPrompt(null);
               }}
-              className="hidden sm:flex items-center gap-2"
+              className="hidden sm:flex items-center gap-1.5 rounded-full h-8 text-xs"
             >
-              <Smartphone className="h-4 w-4" />
+              <Smartphone className="h-3.5 w-3.5" />
               Install
             </Button>
           )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <div className="w-10 h-10 rounded-full bg-gradient-to-br from-primary/20 to-accent/20 flex items-center justify-center cursor-pointer border border-primary/10 hover:border-primary/30 hover:shadow-sm transition-all outline-none">
-                <span className="text-sm font-medium text-primary-foreground text-gradient">{initial}</span>
-              </div>
+              <button
+                type="button"
+                className="w-9 h-9 rounded-full bg-primary/15 flex items-center justify-center cursor-pointer border border-primary/15 hover:border-primary/35 hover:shadow-sm transition-all outline-none"
+                aria-label="Account menu"
+              >
+                <span className="text-sm font-semibold text-primary">{initial}</span>
+              </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
               <DropdownMenuLabel className="font-normal">
@@ -249,7 +276,7 @@ export function Header({
                 </div>
               </DropdownMenuLabel>
               <DropdownMenuSeparator />
-              {!me && (
+              {!isSignedIn ? (
                 <DropdownMenuItem
                   className="cursor-pointer"
                   onClick={(e) => {
@@ -261,56 +288,50 @@ export function Header({
                   <User className="mr-2 h-4 w-4" />
                   <span>Sign in</span>
                 </DropdownMenuItem>
+              ) : (
+                <>
+                  <DropdownMenuItem
+                    className="cursor-pointer"
+                    onSelect={() => {
+                      navigate("/settings");
+                    }}
+                  >
+                    <Settings className="mr-2 h-4 w-4" />
+                    <span>Settings</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className="cursor-pointer"
+                    disabled={isExportingDirectory}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onExportDirectory?.();
+                    }}
+                  >
+                    {isExportingDirectory ? (
+                      <>
+                        <span className="mr-2 h-4 w-4 rounded-full border-2 border-foreground/30 border-t-foreground animate-spin" />
+                        <span>Exporting…</span>
+                      </>
+                    ) : (
+                      <>
+                        <FolderDown className="mr-2 h-4 w-4" />
+                        <span>Export all notes</span>
+                      </>
+                    )}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    className="cursor-pointer text-destructive focus:text-destructive"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      logoutMut.mutate();
+                    }}
+                  >
+                    <LogOut className="mr-2 h-4 w-4" />
+                    <span>Sign out</span>
+                  </DropdownMenuItem>
+                </>
               )}
-              <DropdownMenuItem
-                className="cursor-pointer"
-                onSelect={() => {
-                  navigate("/settings");
-                }}
-              >
-                <User className="mr-2 h-4 w-4" />
-                <span>Profile</span>
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                className="cursor-pointer"
-                onSelect={() => {
-                  navigate("/settings");
-                }}
-              >
-                <Settings className="mr-2 h-4 w-4" />
-                <span>Settings</span>
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                className="cursor-pointer"
-                disabled={isExportingDirectory}
-                onClick={(e) => {
-                  e.preventDefault();
-                  onExportDirectory?.();
-                }}
-              >
-                {isExportingDirectory ? (
-                  <>
-                    <span className="mr-2 h-4 w-4 rounded-full border-2 border-foreground/30 border-t-foreground animate-spin" />
-                    <span>Exporting…</span>
-                  </>
-                ) : (
-                  <>
-                    <FolderDown className="mr-2 h-4 w-4" />
-                    <span>Export all to directory</span>
-                  </>
-                )}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                className="cursor-pointer text-destructive focus:text-destructive"
-                onClick={(e) => {
-                  e.preventDefault();
-                  logoutMut.mutate();
-                }}
-              >
-                <LogOut className="mr-2 h-4 w-4" />
-                <span>Sign out</span>
-              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -351,13 +372,13 @@ export function Header({
               Register
             </Button>
           </div>
-          <div className="grid gap-4 py-2">
+          <form onSubmit={handleAuthSubmit} className="grid gap-4 py-2">
             <div className="grid gap-2">
               <Label htmlFor="login-username">{authTab === "login" ? "Username or email" : "Username"}</Label>
               <Input
                 id="login-username"
                 autoComplete="username"
-                placeholder={authTab === "login" ? "用户名或邮箱均可" : undefined}
+                placeholder={authTab === "login" ? "Username or email" : undefined}
                 value={loginUser}
                 onChange={(e) => setLoginUser(e.target.value)}
               />
@@ -384,34 +405,32 @@ export function Header({
                 onChange={(e) => setLoginPass(e.target.value)}
               />
             </div>
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setLoginOpen(false)}>
-              Cancel
-            </Button>
-            {authTab === "login" ? (
-              <Button
-                type="button"
-                disabled={loginMut.isPending || !loginUser.trim() || !loginPass}
-                onClick={() => loginMut.mutate()}
-              >
-                {loginMut.isPending ? "Signing in…" : "Sign in"}
+            <DialogFooter className="pt-2">
+              <Button type="button" variant="outline" onClick={() => setLoginOpen(false)}>
+                Cancel
               </Button>
-            ) : (
-              <Button
-                type="button"
-                disabled={
-                  registerMut.isPending ||
-                  !loginUser.trim() ||
-                  !loginPass ||
-                  !regEmail.includes("@")
-                }
-                onClick={() => registerMut.mutate()}
-              >
-                {registerMut.isPending ? "Submitting…" : "Register"}
-              </Button>
-            )}
-          </DialogFooter>
+              {authTab === "login" ? (
+                <Button
+                  type="submit"
+                  disabled={loginMut.isPending || !loginUser.trim() || !loginPass}
+                >
+                  {loginMut.isPending ? "Signing in…" : "Sign in"}
+                </Button>
+              ) : (
+                <Button
+                  type="submit"
+                  disabled={
+                    registerMut.isPending ||
+                    !loginUser.trim() ||
+                    !loginPass ||
+                    !regEmail.includes("@")
+                  }
+                >
+                  {registerMut.isPending ? "Submitting…" : "Register"}
+                </Button>
+              )}
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </header>

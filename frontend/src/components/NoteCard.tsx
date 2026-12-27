@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Note, NoteColor } from '@/types/note';
-import { Pin, MoreVertical, Share2 } from 'lucide-react';
+import { Pin, Share2 } from 'lucide-react';
 import { cardPreviewContent } from '@/lib/card-preview';
 import { ShareDialog } from './ShareDialog';
 import { NoteCardContent } from './NoteCardContent';
@@ -21,11 +21,9 @@ const colorClasses: Record<NoteColor, string> = {
   purple: 'bg-note-lavender',
 };
 
-/** Card preview: drop HTML comment markers; keep image + short AI caption only. */
-
 export function NoteCard({ note, onClick, onTogglePin, onTagClick }: NoteCardProps) {
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
-  const raw = String(note.content ?? "");
+  const raw = String(note.content ?? '');
   const preview = cardPreviewContent(raw);
 
   return (
@@ -33,15 +31,14 @@ export function NoteCard({ note, onClick, onTogglePin, onTagClick }: NoteCardPro
       <div
         className={`
           masonry-item group relative rounded-2xl cursor-pointer
-          border border-border/40 hover:border-border/80
-          hover:-translate-y-0.5
+          border border-border/50 hover:border-border
+          hover:-translate-y-0.5 transition-all duration-200
           ${colorClasses[note.color]}
           shadow-note hover:shadow-note-hover
           overflow-hidden h-fit
         `}
         onClick={onClick}
       >
-        {/* Pin indicator (click to unpin) */}
         {note.pinned && (
           <button
             type="button"
@@ -49,22 +46,23 @@ export function NoteCard({ note, onClick, onTogglePin, onTagClick }: NoteCardPro
               e.stopPropagation();
               onTogglePin();
             }}
-            title="取消置顶 (Unpin)"
-            className="absolute top-2 right-2 z-20 w-7 h-7 bg-gradient-to-br from-primary to-accent rounded-full flex items-center justify-center shadow-lg animate-pop hover:scale-110 active:scale-95 transition-transform cursor-pointer"
+            title="Unpin"
+            className="absolute top-2.5 right-2.5 z-20 w-6 h-6 bg-primary rounded-full flex items-center justify-center shadow-sm hover:scale-110 active:scale-95 transition-transform cursor-pointer"
           >
-            <Pin className="w-3.5 h-3.5 text-primary-foreground fill-current" />
+            <Pin className="w-3 h-3 text-primary-foreground fill-current" />
           </button>
         )}
 
-        <div className="p-4 pb-11">
+        <div className="p-4 pb-10">
           <NoteCardContent note={note} text={preview} onTagClick={onTagClick} />
         </div>
-        
-        {/* Hover Actions */}
-        <div className="
-          absolute bottom-2 left-2 right-2 z-10 flex items-center gap-0.5
-          opacity-0 group-hover:opacity-100 transition-opacity duration-300
-        ">
+
+        <div
+          className="
+            absolute bottom-1.5 left-2 right-2 z-10 flex items-center gap-0.5
+            opacity-0 group-hover:opacity-100 transition-opacity duration-200
+          "
+        >
           <button
             type="button"
             onClick={(e) => {
@@ -72,12 +70,12 @@ export function NoteCard({ note, onClick, onTogglePin, onTagClick }: NoteCardPro
               onTogglePin();
             }}
             className={`
-              p-2 rounded-lg hover:bg-foreground/8 transition-all duration-200
+              p-1.5 rounded-lg hover:bg-foreground/8 transition-colors
               ${note.pinned ? 'text-primary' : 'text-muted-foreground'}
             `}
-            title={note.pinned ? '取消置顶 (Unpin)' : '置顶 (Pin)'}
+            title={note.pinned ? 'Unpin' : 'Pin'}
           >
-            <Pin className={`w-4 h-4 ${note.pinned ? 'fill-current' : ''}`} />
+            <Pin className={`w-3.5 h-3.5 ${note.pinned ? 'fill-current' : ''}`} />
           </button>
           <button
             type="button"
@@ -86,19 +84,12 @@ export function NoteCard({ note, onClick, onTogglePin, onTagClick }: NoteCardPro
               setShareDialogOpen(true);
             }}
             className={`
-              p-2 rounded-lg hover:bg-foreground/8 transition-all duration-200
-              ${note.share?.isPublic ? 'text-primary font-semibold' : 'text-muted-foreground'}
+              p-1.5 rounded-lg hover:bg-foreground/8 transition-colors
+              ${note.share?.isPublic ? 'text-primary' : 'text-muted-foreground'}
             `}
-            title="公开分享与下载链接"
+            title="Share"
           >
-            <Share2 className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={(e) => e.stopPropagation()}
-            className="p-2 rounded-lg text-muted-foreground hover:bg-foreground/8 transition-all duration-200 ml-auto"
-          >
-            <MoreVertical className="w-4 h-4" />
+            <Share2 className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
