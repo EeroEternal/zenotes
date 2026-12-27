@@ -367,51 +367,35 @@ export function NoteInput({ onAddNote, isSubmitting = false, compact = false, cl
         {...({ webkitdirectory: '', directory: '' } as any)}
       />
 
-      {/* Always keep the trigger bar mounted so sibling elements (e.g. Search) never shift when the modal opens */}
-      <div className={cn('w-full', className)}>
-        <div
+      {/* Compact action buttons (always mounted so sibling Search bar never shifts when the modal opens) */}
+      <div
+        className={cn('inline-flex items-center gap-1.5 shrink-0', className)}
+        onDragEnter={onFileDragEnter}
+        onDragOver={onFileDragOver}
+        onDragLeave={onFileDragLeave}
+        onDrop={onFileDrop}
+      >
+        <button
+          type="button"
+          onClick={() => imageInputRef.current?.click()}
+          className="h-10 w-10 rounded-xl border border-border/60 bg-card text-muted-foreground hover:text-foreground hover:border-border shadow-sm transition-colors flex items-center justify-center shrink-0"
+          title="New note with image"
+          aria-label="New note with image"
+        >
+          <Image className="w-4 h-4" />
+        </button>
+
+        <button
+          type="button"
           onClick={() => setIsExpanded(true)}
-          onDragEnter={onFileDragEnter}
-          onDragOver={onFileDragOver}
-          onDragLeave={onFileDragLeave}
-          onDrop={onFileDrop}
           className={cn(
-            'w-full h-11 sm:h-12 bg-card rounded-2xl border border-border/60 transition-colors duration-150 cursor-text flex items-center justify-between px-3.5 sm:px-4 gap-2 shadow-sm hover:border-border',
-            dragOver && 'border-primary ring-2 ring-primary/30',
+            'h-10 px-3.5 sm:px-4 rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 active:scale-[0.98] transition-all shadow-sm inline-flex items-center gap-1.5 text-sm font-medium whitespace-nowrap shrink-0',
+            dragOver && 'ring-2 ring-primary/40 ring-offset-1',
           )}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Plus className="w-4 h-4 text-primary shrink-0" />
-            <span className="text-sm text-muted-foreground truncate">
-              Take a note...
-            </span>
-          </div>
-
-          <div className="flex items-center gap-0.5 shrink-0">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                imageInputRef.current?.click();
-              }}
-              className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
-              title="New note with image"
-            >
-              <Image className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                fileInputRef.current?.click();
-              }}
-              className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
-              title="Attach file"
-            >
-              <Paperclip className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
+          <Plus className="w-4 h-4 shrink-0" />
+          <span>Take a note</span>
+        </button>
       </div>
 
       {isExpanded &&

@@ -3,7 +3,7 @@ import { test, expect } from "@playwright/test";
 test("create note offline and keep it after reload", async ({ page, context }) => {
   await page.goto("/");
 
-  const collapsedInput = page.getByText("Take a note...").first();
+  const collapsedInput = page.getByRole("button", { name: /Take a note/i }).first();
   await expect(collapsedInput).toBeVisible();
 
   // Create a note while online first so the app is initialized
@@ -14,7 +14,7 @@ test("create note offline and keep it after reload", async ({ page, context }) =
 
   // Go offline and create another note
   await context.setOffline(true);
-  await page.getByText("Take a note...").first().click();
+  await page.getByRole("button", { name: /Take a note/i }).first().click();
   await page.locator('textarea[placeholder="Take a note..."]').fill("offline note");
   await page.getByRole("button", { name: "Done" }).click();
   await expect(page.getByText("offline note")).toBeVisible();

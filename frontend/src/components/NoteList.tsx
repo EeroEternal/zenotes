@@ -95,15 +95,9 @@ export function NoteList() {
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 space-y-5">
-      {/* Unified, flush-aligned Take a note + Search bar */}
-      <div className="flex flex-col sm:flex-row items-stretch gap-2.5">
-        <NoteInput
-          onAddNote={addNote}
-          isSubmitting={isAddingNote}
-          className="flex-1 min-w-0"
-        />
-
-        <div className="relative sm:w-72 md:w-80 shrink-0 flex items-center h-11 sm:h-12 rounded-2xl border border-border/60 bg-card shadow-sm transition-colors duration-150 hover:border-border focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15">
+      {/* Single-row aligned toolbar: Search input (flex-1) + compact Take a note button */}
+      <div className="flex items-center gap-2">
+        <div className="relative flex-1 min-w-0 flex items-center h-10 rounded-xl border border-border/60 bg-card shadow-sm transition-colors duration-150 hover:border-border focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15">
           <Search className="absolute left-3.5 w-4 h-4 text-muted-foreground pointer-events-none" />
           <input
             ref={searchInputRef}
@@ -134,6 +128,11 @@ export function NoteList() {
             </kbd>
           )}
         </div>
+
+        <NoteInput
+          onAddNote={addNote}
+          isSubmitting={isAddingNote}
+        />
       </div>
 
       {/* Flush-aligned single-row tag pills */}
