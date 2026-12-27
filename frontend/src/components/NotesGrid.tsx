@@ -44,6 +44,8 @@ function DroppableArea({
 interface NotesGridProps {
   pinnedNotes: Note[];
   unpinnedNotes: Note[];
+  hasActiveFilter?: boolean;
+  onClearFilters?: () => void;
   onNoteClick: (note: Note) => void;
   onTogglePin: (id: string) => void;
   onColorChange?: (id: string, color: NoteColor) => void;
@@ -55,6 +57,8 @@ interface NotesGridProps {
 export function NotesGrid({
   pinnedNotes,
   unpinnedNotes,
+  hasActiveFilter = false,
+  onClearFilters,
   onNoteClick,
   onTogglePin,
   onColorChange,
@@ -103,7 +107,7 @@ export function NotesGrid({
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-2 sm:px-4 pb-8 masonry-container">
+    <div className="pb-8 masonry-container">
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
@@ -186,8 +190,8 @@ export function NotesGrid({
       {/* Empty State */}
       {pinnedNotes.length === 0 && unpinnedNotes.length === 0 && (
         <div className="flex flex-col items-center justify-center py-20 text-muted-foreground">
-          <div className="w-16 h-16 mb-3 rounded-2xl bg-muted flex items-center justify-center">
-            <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <div className="w-14 h-14 mb-3 rounded-2xl bg-muted flex items-center justify-center">
+            <svg className="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -196,8 +200,21 @@ export function NotesGrid({
               />
             </svg>
           </div>
-          <p className="text-base font-medium mb-1">No notes yet</p>
-          <p className="text-sm">Take a note above to get started</p>
+          <p className="text-base font-medium mb-1">
+            {hasActiveFilter ? 'No matching notes' : 'No notes yet'}
+          </p>
+          <p className="text-sm">
+            {hasActiveFilter ? 'Try another keyword or clear filters' : 'Take a note above to get started'}
+          </p>
+          {hasActiveFilter && onClearFilters && (
+            <button
+              type="button"
+              onClick={onClearFilters}
+              className="mt-3 text-sm font-medium text-primary hover:underline"
+            >
+              Clear filters
+            </button>
+          )}
         </div>
       )}
     </div>

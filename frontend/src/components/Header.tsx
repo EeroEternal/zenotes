@@ -1,5 +1,5 @@
-import { NotebookPen, Settings, LogOut, User, Search, X, Smartphone, FolderDown } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { NotebookPen, Settings, LogOut, User, Smartphone, FolderDown } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -40,23 +40,16 @@ function toastAuthError(err: unknown, fallback: string) {
 interface HeaderProps {
   onExportDirectory?: () => void;
   isExportingDirectory?: boolean;
-  searchQuery?: string;
-  onSearchChange?: (query: string) => void;
 }
 
 export function Header({
   onExportDirectory,
   isExportingDirectory,
-  searchQuery,
-  onSearchChange,
 }: HeaderProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [loginOpen, setLoginOpen] = useState(false);
   const [authTab, setAuthTab] = useState<"login" | "register">("login");
-  const [isSearchFocused, setIsSearchFocused] = useState(false);
-  const [searchDraft, setSearchDraft] = useState(searchQuery ?? "");
-  const searchDebounceRef = useRef<number>();
 
   useEffect(() => {
     const handleOpenAuth = () => {
@@ -66,30 +59,6 @@ export function Header({
     window.addEventListener("open-auth-modal", handleOpenAuth);
     return () => window.removeEventListener("open-auth-modal", handleOpenAuth);
   }, []);
-
-  useEffect(() => {
-    setSearchDraft(searchQuery ?? "");
-  }, [searchQuery]);
-
-  useEffect(() => {
-    return () => {
-      if (searchDebounceRef.current) window.clearTimeout(searchDebounceRef.current);
-    };
-  }, []);
-
-  const commitSearch = (value: string) => {
-    setSearchDraft(value);
-    if (searchDebounceRef.current) window.clearTimeout(searchDebounceRef.current);
-    searchDebounceRef.current = window.setTimeout(() => {
-      onSearchChange?.(value);
-    }, 180);
-  };
-
-  const clearSearch = () => {
-    setSearchDraft("");
-    if (searchDebounceRef.current) window.clearTimeout(searchDebounceRef.current);
-    onSearchChange?.("");
-  };
 
   const [loginUser, setLoginUser] = useState("");
   const [loginPass, setLoginPass] = useState("");
@@ -181,65 +150,21 @@ export function Header({
   };
 
   return (
-    <header className="sticky top-0 z-40 glass-effect border-b border-border/40">
-      <div className="container mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3">
+    <header className="sticky top-0 z-40 bg-background/85 backdrop-blur-md border-b border-border/35">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
         {/* Brand */}
         <button
           type="button"
           onClick={() => navigate("/")}
           className="flex items-center gap-2.5 shrink-0 text-left focus:outline-none group"
         >
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-primary to-accent flex items-center justify-center shadow-sm group-hover:shadow transition-shadow">
-            <NotebookPen className="w-4.5 h-4.5 text-primary-foreground" />
+          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-primary to-accent flex items-center justify-center shadow-sm">
+            <NotebookPen className="w-4 h-4 text-primary-foreground" />
           </div>
-          <span className="text-lg sm:text-xl font-display text-foreground tracking-tight hidden sm:inline">
+          <span className="text-lg font-display text-foreground tracking-tight">
             Zenotes
           </span>
         </button>
-
-        {/* Responsive Search Pill (works on both mobile and desktop) */}
-        {isSignedIn && (
-          <div className="flex-1 max-w-xl mx-auto">
-            <div
-              className={`
-                relative w-full flex items-center rounded-full border transition-all duration-200
-                ${
-                  isSearchFocused
-                    ? "bg-card shadow-sm border-border"
-                    : "bg-secondary/75 border-transparent hover:bg-secondary"
-                }
-              `}
-            >
-              <Search
-                className={`absolute left-3.5 w-4 h-4 transition-colors duration-200 ${
-                  isSearchFocused ? "text-primary" : "text-muted-foreground"
-                }`}
-              />
-              <input
-                type="text"
-                value={searchDraft}
-                onChange={(e) => commitSearch(e.target.value)}
-                onFocus={() => setIsSearchFocused(true)}
-                onBlur={() => setIsSearchFocused(false)}
-                placeholder="Search notes..."
-                autoComplete="off"
-                spellCheck={false}
-                className="w-full py-2 pl-10 pr-9 bg-transparent text-sm text-foreground caret-primary placeholder:text-muted-foreground focus:outline-none"
-                style={{ color: "hsl(var(--foreground))", WebkitTextFillColor: "hsl(var(--foreground))" }}
-              />
-              {searchDraft.length > 0 && (
-                <button
-                  type="button"
-                  onClick={clearSearch}
-                  className="absolute right-2.5 p-1 rounded-full hover:bg-foreground/8 transition-colors"
-                  title="Clear search"
-                >
-                  <X className="w-3.5 h-3.5 text-muted-foreground" />
-                </button>
-              )}
-            </div>
-          </div>
-        )}
 
         {/* Right Controls */}
         <div className="flex items-center gap-2 shrink-0">
@@ -262,10 +187,10 @@ export function Header({
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
-                className="w-9 h-9 rounded-full bg-primary/15 flex items-center justify-center cursor-pointer border border-primary/15 hover:border-primary/35 hover:shadow-sm transition-all outline-none"
+                className="w-8 h-8 rounded-full bg-primary/15 flex items-center justify-center cursor-pointer border border-primary/15 hover:border-primary/35 transition-colors outline-none"
                 aria-label="Account menu"
               >
-                <span className="text-sm font-semibold text-primary">{initial}</span>
+                <span className="text-xs font-semibold text-primary">{initial}</span>
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
