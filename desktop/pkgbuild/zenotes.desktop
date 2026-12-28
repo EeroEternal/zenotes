@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=ZeNotes
+Comment=Native Rust + GPUI note-taking client for ZeNotes
+Comment[zh_CN]=基于 Rust 与 GPUI 构建的 ZeNotes 原生桌面笔记客户端
+Exec=zenotes
+Icon=zenotes
+Terminal=false
+Categories=Office;Utility;
+Keywords=notes;markdown;zenotes;gpui;
+StartupWMClass=zenotes

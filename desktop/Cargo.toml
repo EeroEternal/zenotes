@@ -1,0 +1,33 @@
+[package]
+name = "zenotes"
+version = "0.1.0"
+edition = "2024"
+description = "Native Rust + GPUI desktop client for ZeNotes on Omarchy Arch Linux"
+license = "MIT"
+
+[[bin]]
+name = "zenotes"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+dirs = "6"
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["wayland"] }
+gpui-component = "1.1.0"
+gpui-kit-assets = "1.1.0"
+notify = "8"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "charset", "http2", "json", "rustls-tls", "socks", "system-proxy"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+urlencoding = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
